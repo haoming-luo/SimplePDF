@@ -72,7 +72,7 @@ function revert(from,to){
 }
 actions.undo=()=>revert(historyStack,future);actions.redo=()=>revert(future,historyStack)
 actions.home=()=>{
- function reset(){drawTabs(true);placement=null;clearTimeout(timer);$("toast").hidden=true;session++;savedPages=null;trail=[];$('back').hidden=true;showOutline=false;clearSignature();thumbs.clear();markDirty(false);for(let d of docs)d.view.destroy();docs=[];pages=[];selected.clear();historyStack=[];future=[];at=0;zoom='auto';side=true;grid=false;start='';tool='';active=null;document.body.classList.remove('focus');$('work').hidden=true;$('home').hidden=false;reader.replaceChildren();board.replaceChildren();rail.replaceChildren();$('query').value='';$('search').hidden=true;clearSearch();$('ink').getContext('2d').clearRect(0,0,1560,555);$('words').value='';$('name').value='';joinDraft=null}
+ function reset(){drawTabs(true);placement=null;clearTimeout(timer);$("toast").hidden=true;session++;savedPages=null;trail=[];$('back').hidden=true;showOutline=false;clearSignature();for(let url of thumbs.values())URL.revokeObjectURL(url);thumbs.clear();markDirty(false);for(let d of docs)d.view.destroy();docs=[];pages=[];selected.clear();historyStack=[];future=[];at=0;zoom='auto';side=true;grid=false;start='';tool='';active=null;document.body.classList.remove('focus');$('work').hidden=true;$('home').hidden=false;reader.replaceChildren();board.replaceChildren();rail.replaceChildren();$('query').value='';$('search').hidden=true;clearSearch();$('ink').getContext('2d').clearRect(0,0,1560,555);$('words').value='';$('name').value='';joinDraft=null}
  if(changed)msg('关闭当前文档？','未导出的改动将丢失。','关闭文档',reset);else reset()
 }
 actions.help=()=>msg('Simple PDF','拖入一份文件直接阅读，继续拖入可追加页面。\n\n在左侧拖动缩略图，或进入「整理」批量操作。整理时直接点选多页，再点取消，按住 Shift 连选。\n\n点击签名后直接书写。拖动图层移动，拉右下角调整大小。双击文字图层可重新编辑。右键点击纸面可指定插入位置。\n\n⌘ O  打开或追加文件      ⌘ F  查找\n⌘ S  导出副本                 ⌘ Z  撤销\nEsc  退出专注阅读或取消当前工具\n\n所有处理都在本机完成。关闭前请导出需要保留的内容。')
@@ -110,7 +110,8 @@ async function addFiles(files,pos=pages.length){
 }
 function refresh(){
  drawTabs();active=null;anchor=at;setTool('');actions.closeSearch()
- if(!selected.size||!pages.some(p=>selected.has(p.id)))selected=new Set([current().id])
+ if(grid&&selected.size===1&&!pages.some(p=>selected.has(p.id)))selected.clear()
+ if(!grid&&(!selected.size||!pages.some(p=>selected.has(p.id))))selected=new Set([current().id])
  let name=docs[0].name.replace(/\.pdf$/i,'')
  $('doc').firstChild.textContent=docs.length===1?name:name+' 等 '+docs.length+' 份文件'
  $('doc').title=docs.map(d=>d.name).join('\n')

@@ -1,0 +1,10 @@
+dist/
+qa/
+*.pdf
+*.zip
+*.cjs
+!smoke.cjs
+!desktop/main.cjs
+.DS_Store
+node_modules/
+__pycache__/

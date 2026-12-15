@@ -9,7 +9,8 @@ jobs:
       matrix:
         platform: [win32, linux]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
+      - run: for file in *.js desktop/main.cjs; do node --check "$file"; done
       - run: python3 build.py
       - name: Package desktop app
         env:
@@ -32,7 +33,7 @@ jobs:
             mv SimplePDF/electron.exe "SimplePDF/Simple PDF.exe"
             zip -qr SimplePDF-Windows-x64.zip SimplePDF
           fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: package-${{ matrix.platform }}
           path: SimplePDF-*.*

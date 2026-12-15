@@ -73,8 +73,12 @@ final class App: NSObject, NSToolbarDelegate, NSToolbarItemValidation, NSApplica
   (tools.items.first(where:{$0.itemIdentifier.rawValue=="split"})?.view as? NSButton)?.isEnabled = !blocked
   tools.validateVisibleItems()
  }
+ #if DEBUG
  var testing:Bool {CommandLine.arguments.contains("--integration")}
  var checking:Bool {CommandLine.arguments.contains("--check")}
+ #else
+ let testing=false,checking=false
+ #endif
  func application(_ application:NSApplication,open urls:[URL]){
   pending.append(contentsOf:urls.filter{$0.pathExtension.lowercased()=="pdf"})
   receiveFiles()

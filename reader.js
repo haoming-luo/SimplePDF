@@ -11,7 +11,7 @@ function showView(){
  $('reading').hidden=reader.hidden=$('hud').hidden=grid
  $('arrange').hidden=board.hidden=$('gridFoot').hidden=!grid
  document.querySelector('aside').hidden=grid||!side
- queue=[];revision++;watch.disconnect();tiles.disconnect()
+ cancelPaint();queue=[];revision++;watch.disconnect();tiles.disconnect()
  board.replaceChildren();rail.replaceChildren()
  if(grid){reader.replaceChildren();populate(board);goto(at,true)}
  else{if(side)populate(rail);layout();goto(at,true)}
@@ -30,7 +30,7 @@ function keepSpot(change){
  if(!el)return
  tracking=performance.now()+140
  reader.scrollTop=el.offsetTop+frac*el.offsetHeight-reader.clientHeight*.4
- reader.scrollLeft=el.offsetLeft+u*el.offsetWidth-reader.clientWidth/2
+ reader.scrollLeft=zoom==='width'||zoom==='fit'?0:el.offsetLeft+u*el.offsetWidth-reader.clientWidth/2
 }
 actions.side=()=>{if(!grid)keepSpot(()=>{side=!side;showView()})}
 actions.focus=()=>keepSpot(()=>{document.body.classList.toggle('focus');actions.closeSearch();layout()})
@@ -61,6 +61,11 @@ function goto(i,keep=false){
  if(grid)reveal(board,board.children[at])
  else{
  tracking=performance.now()+120
+ if((zoom==='width'||zoom==='fit')&&Math.abs(dims(current()).w*scale-reader.children[at].offsetWidth)<1){
+ let {w,h}=dims(current()),target=(reader.clientWidth-46)/w
+ if(zoom==='fit')target=Math.min(target,(reader.clientHeight-55)/h)
+ if(Math.abs(target-scale)>.006)layout()
+ }
  reader.scrollTop=reader.children[at].offsetTop-20
  reveal(rail,rail.children[at]);touchHUD()
  }
@@ -73,7 +78,7 @@ $('page').onkeydown=e=>{if(e.key==='Enter')e.target.blur()}
 function layout(preserve=false){
  if(grid||!pages.length)return
  let old=reader.children[at],frac=preserve&&old?(reader.scrollTop-old.offsetTop)/old.offsetHeight:0
- watch.disconnect();reader.replaceChildren()
+ cancelPaint();watch.disconnect();reader.replaceChildren()
  let {w,h}=dims(current()),fitWidth=(reader.clientWidth-46)/w
  scale=zoom==='auto'?Math.min(fitWidth,1.26):zoom==='width'?fitWidth:zoom==='fit'?Math.min(fitWidth,(reader.clientHeight-55)/h):zoom
  scale=clamp(scale,.04,6)
@@ -81,6 +86,7 @@ function layout(preserve=false){
  for(let [i,p] of pages.entries()){
  let dim=dims(p),el=document.createElement('div')
  el.item=p;el.index=i;el.className='sheet'
+ el.style.marginInline=zoom==='width'||zoom==='fit'?'auto':''
  el.style.width=dim.w*scale+'px';el.style.height=dim.h*scale+'px'
  el.oncontextmenu=e=>paperMenu(e,el);el.onpointerdown=e=>sheetPointer(e,el);frag.append(el)
  }
@@ -88,7 +94,7 @@ function layout(preserve=false){
  tracking=performance.now()+120
  let el=reader.children[at]
  reader.scrollTop=el.offsetTop+frac*el.offsetHeight-(!preserve?20:0)
- reader.scrollLeft=(reader.scrollWidth-reader.clientWidth)/2
+ reader.scrollLeft=zoom==='width'||zoom==='fit'?0:(reader.scrollWidth-reader.clientWidth)/2
  touchHUD();updateState()
 }
 function setZoom(z){keepSpot(()=>{zoom=z;layout()})}
@@ -127,6 +133,10 @@ function paintThumb(el,src){
  let a=el.querySelector('.thumb'),img=new Image();img.src=src;img.draggable=false;a.replaceChildren(img)
  for(let m of el.item.marks){let b=new Image();b.src=m.src;position(b,m);a.append(b)}
 }
+const painting=new Set()
+function cancelPaint(){
+ for(let el of painting)if(!el.classList.contains('tile'))el.job?.cancel()
+}
 function enqueue(el,small){
  el.visible=true
  if(el.loading||el.done)return
@@ -137,8 +147,8 @@ function pump(){
  while(workers<2&&queue.length){
  let [el,small]=queue.shift()
  if(!el.isConnected||el.loading||!el.visible||el.done)continue
- workers++;el.loading=true
- paintPage(el,small).catch(e=>{if(el.isConnected&&e.name!=='RenderingCancelledException'){console.error(e);el.title='此页预览失败';if(!small)warn('第 '+(el.index+1)+' 页预览失败')}}).finally(()=>{workers--;el.loading=false;pump()})
+ workers++;el.loading=true;painting.add(el)
+ paintPage(el,small).catch(e=>{if(el.isConnected&&e.name!=='RenderingCancelledException'){console.error(e);el.title='此页预览失败';if(!small)warn('第 '+(el.index+1)+' 页预览失败')}}).finally(()=>{workers--;painting.delete(el);el.job=null;el.loading=false;if(el.visible&&el.isConnected&&el.retry&&!el.done){el.retry=false;enqueue(el,small)}pump()})
  }
 }
 const tiles=new IntersectionObserver(entries=>{for(let e of entries){if(e.isIntersecting)enqueue(e.target,true);else e.target.visible=false}},{rootMargin:'260px'})
@@ -146,21 +156,21 @@ const watch=new IntersectionObserver(entries=>{
  for(let e of entries){
  let el=e.target
  if(e.isIntersecting)enqueue(el,false)
- else{el.visible=false;if(el.done){el.replaceChildren();el.done=false}}
+ else{el.visible=false;if(el.job){el.retry=true;el.job.cancel()}if(el.done){el.replaceChildren();el.done=false}}
  }
 },{root:reader,rootMargin:'420px'})
 async function paintPage(el,small){
  let p=el.item,key=[origin(p).key,p.n,p.r,small?'s':'b'].join('-'),doc=origin(p)
  if(small&&thumbs.has(key)){paintThumb(el,thumbs.get(key));el.done=true;return}
  let pg=await doc.view.getPage(p.n)
- if(!el.isConnected||!el.visible)return
+ if(!el.isConnected||!el.visible){el.retry=true;return}
  let {w,h}=dims(p),s=small?620/Math.max(w,h):Math.min(scale*Math.max(2.2,devicePixelRatio*1.35),5200/Math.max(w,h),Math.sqrt(16000000/(w*h)))
  let rotation=(pg.rotate+p.r+360)%360,v=pg.getViewport({scale:s,rotation}),c=document.createElement('canvas')
  c.width=Math.ceil(v.width);c.height=Math.ceil(v.height)
- await pg.render({canvasContext:c.getContext('2d'),viewport:v,intent:'display'}).promise
- if(!el.isConnected||!el.visible)return
+ el.job=pg.render({canvasContext:c.getContext('2d'),viewport:v,intent:'display'});await el.job.promise;el.job=null
+ if(!el.isConnected||!el.visible){el.retry=true;return}
  if(small){
- let url=c.toDataURL('image/jpeg',.96);thumbs.set(key,url);if(thumbs.size>300)thumbs.delete(thumbs.keys().next().value)
+ let blob=await new Promise(resolve=>c.toBlob(resolve,'image/jpeg',.96));if(!blob||!el.isConnected)return;let url=URL.createObjectURL(blob);thumbs.set(key,url);if(thumbs.size>200){let first=thumbs.keys().next().value;URL.revokeObjectURL(thumbs.get(first));thumbs.delete(first)}
  paintThumb(el,url);c.width=0
  }else{
  el.prepend(c);paintMarks(el)

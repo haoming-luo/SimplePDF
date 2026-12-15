@@ -10,7 +10,7 @@ function summary(){
  }catch(e){$('summary').textContent=e.message}
 }
 actions.split=()=>{
- format=0;$('range').value=''
+ document.querySelector('[data-range=selected]').disabled=!selected.size;format=0;$('range').value=''
  $('parts').value='';$('name').value=docs[0].name.replace(/\.pdf$/i,'').slice(0,50)+(docs.length>1?'_合并':'_副本')
  $('exportBox').showModal();summary()
 }
