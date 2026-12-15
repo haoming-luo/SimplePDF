@@ -1,0 +1,34 @@
+name: Attach verified desktop packages
+on: workflow_dispatch
+permissions:
+  contents: write
+  actions: read
+jobs:
+  verify-and-upload:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Check release and artifacts
+        run: |
+          set -eu
+          id=49449425180
+          target=9ac3cbbcd4ad572c3bd6550d7f0779e5ba756f12
+          test "$(gh run view "$id" --json headSha --jq .headSha)" = "$target"
+          test "$(gh release view v1.1.0 --json targetCommitish --jq .targetCommitish)" = "$target"
+          test "$(gh release view v1.1.0 --json isDraft --jq .isDraft)" = true
+          gh run download "$id" -n package-linux -n package-win32
+          cd package-linux
+          tar -xzf SimplePDF-Linux-x64.tar.gz
+          test -x SimplePDF/SimplePDF
+          cd ../package-win32
+          unzip -q SimplePDF-Windows-x64.zip
+          test -s "SimplePDF/Simple PDF.exe"
+          cd ..
+          for dir in package-linux package-win32; do
+            cmp desktop/main.cjs "$dir/SimplePDF/resources/app/main.cjs"
+            cmp desktop/package.json "$dir/SimplePDF/resources/app/package.json"
+            test -s "$dir/SimplePDF/resources/app/Simple PDF.html"
+          done
+          gh release upload v1.1.0 package-linux/SimplePDF-Linux-x64.tar.gz package-win32/SimplePDF-Windows-x64.zip
