@@ -1,7 +1,13 @@
 name: Desktop packages
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      draft:
+        description: Optional existing draft release tag to upload to
+        type: string
+        default: ''
 permissions:
-  contents: read
+  contents: write
 jobs:
   package:
     runs-on: ubuntu-latest
@@ -21,21 +27,31 @@ jobs:
           file=electron-v45.7.0-$TARGET-x64.zip
           gh release download v45.7.0 -R electron/electron -p "$file" -p SHASUMS256.txt
           grep -F "$file" SHASUMS256.txt | sha256sum -c -
-          unzip -q "$file" -d SimplePDF
-          mkdir -p SimplePDF/resources/app
-          cp desktop/* logo.png dist/"Simple PDF.html" LICENSE SimplePDF/resources/app/
+          unzip -q "$file" -d Yeflo
+          mkdir -p Yeflo/resources/app
+          cp desktop/* logo.png dist/"Yeflo.html" LICENSE Yeflo/resources/app/
           if [ "$TARGET" = linux ]; then
-            mv SimplePDF/electron SimplePDF/SimplePDF
-            chmod +x SimplePDF/SimplePDF
-            test -x SimplePDF/SimplePDF
-            tar czf SimplePDF-Linux-x64.tar.gz SimplePDF
+            mv Yeflo/electron Yeflo/Yeflo
+            chmod +x Yeflo/Yeflo
+            test -x Yeflo/Yeflo
+            tar czf Yeflo-Linux-x64.tar.gz Yeflo
           else
-            mv SimplePDF/electron.exe "SimplePDF/Simple PDF.exe"
-            zip -qr SimplePDF-Windows-x64.zip SimplePDF
+            mv Yeflo/electron.exe "Yeflo/Yeflo.exe"
+            zip -qr Yeflo-Windows-x64.zip Yeflo
           fi
       - uses: actions/upload-artifact@v6
         with:
           name: package-${{ matrix.platform }}
-          path: SimplePDF-*.*
+          path: Yeflo-*.*
           compression-level: 0
           if-no-files-found: error
+      - name: Attach to matching release draft
+        if: inputs.draft != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.draft }}
+        run: |
+          set -eu
+          test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true
+          test "$(gh release view "$TAG" --json targetCommitish --jq .targetCommitish)" = "$GITHUB_SHA"
+          gh release upload "$TAG" Yeflo-*.*

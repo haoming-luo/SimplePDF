@@ -131,7 +131,7 @@ actions.saveAs=async()=>{
 }
 $('save').onclick=async()=>{
  try{
- let g=groups(),name=outputName($('name').value,'Simple PDF')
+ let g=groups(),name=outputName($('name').value,'Yeflo')
  $('exportBox').close();progress('正在生成 PDF…');await new Promise(r=>setTimeout(r,40))
  let data,ext='.pdf'
  if(g.length===1)data=await build(g[0])

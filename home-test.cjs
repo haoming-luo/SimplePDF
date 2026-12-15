@@ -6,7 +6,7 @@ try{
  p.setDefaultTimeout(3500)
  const errors=[]
  p.on('pageerror',e=>errors.push(e.message))
- await p.goto('file://'+process.cwd()+'/dist/Simple PDF.html')
+ await p.goto('file://'+process.cwd()+'/dist/Yeflo.html')
  await p.click('[data-start=join]')
  async function drop(name){
  await p.evaluate(async name=>{

@@ -7,7 +7,7 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict')
  const errors=[]
  p.on('pageerror',e=>errors.push(e.message))
  const ev=f=>p.evaluate(f),act=k=>p.click('[data-do='+k+']:visible')
- await p.goto('file://'+process.cwd()+'/dist/Simple PDF.html')
+ await p.goto('file://'+process.cwd()+'/dist/Yeflo.html')
  await ev(async()=>{
  let fs=[]
  for(let name of ['Research.pdf','Appendix.pdf']){
@@ -15,7 +15,7 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict')
  for(let i=1;i<=5;i++){
  const pg=pdf.addPage([600,800])
  pg.drawText(name+' / '+i,{x:55,y:700,size:26})
- pg.drawText('Simple PDF   |   Notes and annotations',{x:55,y:655,size:13})
+ pg.drawText('Yeflo   |   Notes and annotations',{x:55,y:655,size:13})
  }
  fs.push(new File([await pdf.save()],name))
  }

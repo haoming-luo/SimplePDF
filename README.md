@@ -1,6 +1,6 @@
-<p align="center"><img src="logo.png" width="104" alt="Simple PDF"></p>
+<p align="center"><img src="logo.png" width="104" alt="Yeflo"></p>
 
-# Simple PDF
+# Yeflo · 页福楼
 
 An offline PDF reader and page organizer for macOS, Windows and Linux. 简洁的本地 PDF 阅读、整理和批注工具。
 
@@ -8,10 +8,10 @@ An offline PDF reader and page organizer for macOS, Windows and Linux. 简洁的
 
 ## 使用
 
-- macOS：解压后打开 Simple PDF.app。通用二进制，使用本地签名，未经 Apple 公证。建议使用新版 macOS。
-- Windows x64：完整解压，打开 Simple PDF.exe，保留旁边的运行文件。
-- Linux x64：解压后运行目录中的 ./SimplePDF。需要支持 Electron 的桌面环境和系统库。
-- 离线单文件：使用新版 Chrome 或 Edge 打开 Simple PDF.html。
+- macOS：解压后打开 Yeflo.app。通用二进制，使用本地签名，未经 Apple 公证。建议使用新版 macOS。
+- Windows x64：完整解压，打开 Yeflo.exe，保留旁边的运行文件。
+- Linux x64：解压后运行目录中的 ./Yeflo。需要支持 Electron 的桌面环境和系统库。
+- 离线单文件：使用新版 Chrome 或 Edge 打开 Yeflo.html。
 
 ⇧⌘S（Windows / Linux：Ctrl+Shift+S）另存为 PDF。阅读时保存当前标签，整理时保存整个工作区。⌘S 打开导出选项，可单独提取所选页面。
 

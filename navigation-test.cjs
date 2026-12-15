@@ -6,7 +6,7 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict')
  p.setDefaultTimeout(3500)
  const errors=[]
  p.on('pageerror',e=>errors.push(e.message))
- await p.goto('file://'+process.cwd()+'/dist/Simple PDF.html')
+ await p.goto('file://'+process.cwd()+'/dist/Yeflo.html')
  await p.evaluate(async()=>{
  for(let name of ['A.pdf','B.pdf']){
  let d=await PDFLib.PDFDocument.create()

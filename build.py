@@ -17,7 +17,7 @@ s+='<script>const pdfjs=globalThis.pdfjsLib;\n'
 s+='\n'.join(read(f+'.js') for f in ['icons','reader','move','engine','forms','marks','outline','gesture','links','ink','favorites','placement','peek','workbench','selection','precision','scan','mac','home','publish'])+'\n</script>'
 P('dist').mkdir(exist_ok=True)
 page=read('layout.html').replace('LOGO_DATA',base64.b64encode(P('logo.png').read_bytes()).decode()).replace('/*styles*/',read('style.css')).replace('<!--art-->',read('paper.svg')).replace('<!--bundle-->',s)
-for d in ['dist','dist/Simple PDF.app/Contents/Resources']:
+for d in ['dist','dist/Yeflo.app/Contents/Resources']:
  if not P(d).exists():continue
  extra=''
  if d=='dist':
@@ -25,5 +25,5 @@ for d in ['dist','dist/Simple PDF.app/Contents/Resources']:
   payload=read(o/'tesseract-core-simd-lstm.wasm.js')+'\n'+read('ocr-worker.js')
   payload=payload.replace('LANGDATA',json.dumps({lang:base64.b64encode((o/(lang+'.traineddata')).read_bytes()).decode() for lang in ['chi_sim','eng']}))
   extra='<template>'+html.escape('Tesseract.js-core 6.0.0 and tessdata_fast: '+read(o/'LICENSE'))+'</template><script id="ocr-source" type="text/plain">'+payload.replace('</script','<\\/script')+'</script>'
- P(d+'/Simple PDF.html').write_text(page.replace('LOGO_DATA',base64.b64encode(P('logo.png').read_bytes()).decode()).replace('</body>',extra+'</body>'))
+ P(d+'/Yeflo.html').write_text(page.replace('LOGO_DATA',base64.b64encode(P('logo.png').read_bytes()).decode()).replace('</body>',extra+'</body>'))
 

@@ -182,7 +182,7 @@ final class App: NSObject, NSToolbarDelegate, NSToolbarItemValidation, NSApplica
   blocked=info["blocked"] as? Bool ?? false
   modes.isEnabled = !blocked
   isGrid=info["grid"] as? Bool ?? false;undoable=info["undo"] as? Bool ?? false;redoable=info["redo"] as? Bool ?? false
-  win.title=name.isEmpty ? "Simple PDF":name
+  win.title=name.isEmpty ? "Yeflo":name
 
   fileLabel.hideTip();fileLabel.stringValue=name
   pagesLabel.stringValue=info["sub"] as? String ?? ""
@@ -244,7 +244,7 @@ final class App: NSObject, NSToolbarDelegate, NSToolbarItemValidation, NSApplica
   }
  }
  func webView(_ webView:WKWebView,decidePolicyFor action:WKNavigationAction,decisionHandler:@escaping (WKNavigationActionPolicy)->Void){
-  let allowed=Bundle.main.url(forResource:"Simple PDF",withExtension:"html")?.standardizedFileURL
+  let allowed=Bundle.main.url(forResource:"Yeflo",withExtension:"html")?.standardizedFileURL
   decisionHandler(action.request.url?.standardizedFileURL == allowed ? .allow:.cancel)
  }
  func webView(_ view:WKWebView,didFinish navigation:WKNavigation!){
@@ -513,7 +513,7 @@ final class App: NSObject, NSToolbarDelegate, NSToolbarItemValidation, NSApplica
   if checking {
    view.callAsyncJavaScript("""
     let d=await PDFLib.PDFDocument.create()
-    d.addPage([400,600]).drawText('Simple PDF')
+    d.addPage([400,600]).drawText('Yeflo')
     d.addPage([600,400])
     await addFiles([new File([await d.save()],'Example.pdf')])
     for(let i=0;i<40&&!document.querySelector('.sheet canvas');i++)await new Promise(r=>setTimeout(r,100))
@@ -533,12 +533,12 @@ final class App: NSObject, NSToolbarDelegate, NSToolbarItemValidation, NSApplica
   let menu=NSMenu()
   NSApp.mainMenu=menu
   for (name,items) in [
-   ("Simple PDF",[("关于 Simple PDF","orderFrontStandardAboutPanel:",""),("隐藏 Simple PDF","hide:","h"),("退出 Simple PDF","terminate:","q")]),
+   ("Yeflo",[("关于 Yeflo","orderFrontStandardAboutPanel:",""),("隐藏 Yeflo","hide:","h"),("退出 Yeflo","terminate:","q")]),
    ("文件",[("打开或追加 PDF…","open","o"),("合并文件…","join",""),("另存为…","saveAs","s"),("导出…","split","s"),("打印…","print","p"),("关闭全部 PDF","home",""),("关闭当前标签","closeTab","w")]),
    ("编辑",[("撤销","undo","z"),("重做","redo","z"),("剪切","cut:","x"),("复制","copy:","c"),("粘贴","paste:","v"),("全选","all","a"),("查找","find","f")]),
    ("显示",[("阅读","read","1"),("整理页面","grid","2"),("显示或隐藏缩略图","side","3"),("放大","in","="),("缩小","out","-"),("适合页面","fit","0"),("专注阅读","focus","")]),
    ("标记",[("文字","text","t"),("图片","image","i"),("签名","sign",""),("画笔","pen","p"),("高亮","highlight","h")]),
-   ("窗口",[("最小化","performMiniaturize:","m"),("缩放","performZoom:","")]),("帮助",[("Simple PDF 使用帮助","help","")])] {
+   ("窗口",[("最小化","performMiniaturize:","m"),("缩放","performZoom:","")]),("帮助",[("Yeflo 使用帮助","help","")])] {
    let sub=NSMenu(title:name)
    menu.addItem(withTitle:name,action:nil,keyEquivalent:"").submenu=sub
    for (title,key,shortcut) in items {
@@ -552,7 +552,7 @@ final class App: NSObject, NSToolbarDelegate, NSToolbarItemValidation, NSApplica
   for channel in ["closeWindow","recent","disk","state","open","toolbar","recognize"]{config.userContentController.addScriptMessageHandler(self,contentWorld:.page,name:channel)}
   let area=NSScreen.main!.visibleFrame
   win=NSWindow(contentRect:NSMakeRect(0,0,min(1240,area.width-50),min(850,area.height-58)),styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
-  win.title="Simple PDF";win.titlebarSeparatorStyle = .none
+  win.title="Yeflo";win.titlebarSeparatorStyle = .none
   win.titleVisibility = .hidden
   win.toolbarStyle = .unified
   tools.delegate=self;tools.displayMode = .iconOnly
@@ -607,7 +607,7 @@ final class App: NSObject, NSToolbarDelegate, NSToolbarItemValidation, NSApplica
    self.toggleWindowSize()
    return nil
   }
-  let url=Bundle.main.url(forResource:"Simple PDF",withExtension:"html")!
+  let url=Bundle.main.url(forResource:"Yeflo",withExtension:"html")!
   web.loadFileURL(url,allowingReadAccessTo:url.deletingLastPathComponent())
   win.delegate=self;win.center();win.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)
   if checking || testing{DispatchQueue.main.asyncAfter(deadline:.now()+25){exit(4)}}

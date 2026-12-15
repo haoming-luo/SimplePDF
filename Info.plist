@@ -2,7 +2,7 @@
 <plist version="1.0"><dict>
 <key>CFBundleIdentifier</key><string>io.github.haoming-luo.simplepdf</string>
 <key>CFBundleExecutable</key><string>SimplePDF</string>
-<key>CFBundleName</key><string>Simple PDF</string>
+<key>CFBundleName</key><string>Yeflo</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>SimplePDF.icns</string>
 <key>CFBundleVersion</key><string>5</string>
