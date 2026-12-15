@@ -1,0 +1,40 @@
+name: Desktop packages
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        platform: [win32, linux]
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 build.py
+      - name: Package desktop app
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET: ${{ matrix.platform }}
+        run: |
+          set -eu
+          file=electron-v45.7.0-$TARGET-x64.zip
+          gh release download v45.7.0 -R electron/electron -p "$file" -p SHASUMS256.txt
+          grep -F "$file" SHASUMS256.txt | sha256sum -c -
+          unzip -q "$file" -d SimplePDF
+          mkdir -p SimplePDF/resources/app
+          cp desktop/* logo.png dist/"Simple PDF.html" LICENSE SimplePDF/resources/app/
+          if [ "$TARGET" = linux ]; then
+            mv SimplePDF/electron SimplePDF/SimplePDF
+            chmod +x SimplePDF/SimplePDF
+            test -x SimplePDF/SimplePDF
+            tar czf SimplePDF-Linux-x64.tar.gz SimplePDF
+          else
+            mv SimplePDF/electron.exe "SimplePDF/Simple PDF.exe"
+            zip -qr SimplePDF-Windows-x64.zip SimplePDF
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ matrix.platform }}
+          path: SimplePDF-*.*
+          compression-level: 0
+          if-no-files-found: error

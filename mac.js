@@ -1,0 +1,35 @@
+actions.print=async()=>{
+ if(!native||!pages.length)return
+ progress('正在准备打印…')
+ try{await output(await build(pages),null)}catch(e){warn(String(e))}finally{progress()}
+}
+function macAction(k){
+ let el=document.activeElement
+ if(['undo','redo','all'].includes(k)&&el.matches('textarea,input')){
+ document.execCommand(k==='all'?'selectAll':k);return
+ }
+ if(document.querySelector('dialog[open]')||!$('busy').hidden)return
+ if(k==='help')return actions.help()
+ if(k==='open'){start='';return window.webkit.messageHandlers.open.postMessage(true)}
+ if(!pages.length)return
+ if(['image','pen','highlight','text','sign','focus','fit','in','out','side'].includes(k)&&grid)actions.read()
+ action(k)
+}
+if(native){
+ document.body.classList.add('native')
+ let prev=''
+ function send(){
+ let info={blocked:!!document.querySelector('dialog[open]')||!$('busy').hidden,undoText:historyStack.at(-1)?.label||'',redoText:future.at(-1)?.label||'',name:pages.length?$('doc').firstChild.textContent:'',sub:pages.length?$('doc').lastChild.textContent:'',focus:document.body.classList.contains('focus'),grid,undo:!!historyStack.length,redo:!!future.length}
+ let json=JSON.stringify(info)
+ if(json!==prev){prev=json;window.webkit.messageHandlers.toolbar.postMessage(info)}
+ }
+ let observer=new MutationObserver(send)
+ for(let n of all('dialog,#busy'))observer.observe(n,{attributes:true,attributeFilter:['open','hidden']})
+ observer.observe(document.querySelector('header'),{subtree:true,attributes:true,childList:true})
+ observer.observe(document.body,{attributes:true,attributeFilter:['class']})
+ observer.observe($('work'),{attributes:true,attributeFilter:['hidden']})
+ send()
+}
+if(!native)window.onbeforeunload=e=>{if(changed){e.preventDefault();e.returnValue=''}}
+if(!navigator.platform.includes('Mac'))document.querySelector('kbd').textContent='Ctrl O'
+

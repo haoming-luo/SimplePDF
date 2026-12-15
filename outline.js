@@ -1,0 +1,38 @@
+let showOutline=false,outlineRevision=0
+function clearSignature(){strokes=[];signatureImage=null}
+$('outlineSwitch').onclick=()=>{showOutline=!showOutline;updateOutline();layout(true);if(!showOutline)reveal(rail,rail.children[at])}
+async function updateOutline(){
+ let request=++outlineRevision
+ rail.hidden=showOutline;$('outline').hidden=!showOutline;$('outlineSwitch').innerHTML=showOutline?icon('grid')+'缩略图':icon('list')+'目录'
+ if(!showOutline||grid||!side)return
+ let box=$('outline');box.replaceChildren()
+ for(let [idx,d] of docs.entries()){
+ let first=pages.findIndex(p=>p.d===idx)
+ if(first<0)continue
+ let file=document.createElement('button')
+ file.textContent=d.name;file.className='file';file.onclick=()=>{saveLocation();goto(first)};box.append(file)
+ let items=[]
+ try{items=await d.view.getOutline()||[]}catch{}
+ if(request!==outlineRevision)return
+ if(!items.length){
+ let hint=document.createElement('small');hint.textContent='此文件没有内嵌目录';box.append(hint);continue
+ }
+ function tree(list,level){
+ for(let item of list){
+ let entry=document.createElement('button');entry.textContent=item.title;entry.style.paddingLeft=10+12*Math.min(level,5)+'px'
+ entry.onclick=async()=>{
+ try{
+ let dest=typeof item.dest==='string'?await d.view.getDestination(item.dest):item.dest
+ let n=typeof dest[0]==='number'?dest[0]:await d.view.getPageIndex(dest[0])
+ let j=pages.findIndex(p=>p.d===idx&&p.n===n+1)
+ if(j<0)throw Error()
+ saveLocation();goto(j);all('#outline button').forEach(b=>b.classList.toggle('current',b===entry))
+ }catch{warn('此目录项没有对应的文档页面')}
+ }
+ box.append(entry);if(item.items?.length)tree(item.items,level+1)
+ }
+ }
+ tree(items,0)
+ }
+}
+
