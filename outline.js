@@ -1,16 +1,33 @@
 let showOutline=false,outlineRevision=0
 function clearSignature(){strokes=[];signatureImage=null}
-$('outlineSwitch').onclick=()=>{showOutline=!showOutline;updateOutline();layout(true);if(!showOutline)reveal(rail,rail.children[at])}
+$('outlineSwitch').onclick=()=>{showOutline=!showOutline;updateOutline();if(!showOutline)syncSidebar();layout(true);if(!showOutline)reveal(rail,rail.children[at])}
 async function updateOutline(){
  let request=++outlineRevision
- rail.hidden=showOutline;$('outline').hidden=!showOutline;$('outlineSwitch').innerHTML=showOutline?icon('grid')+'缩略图':icon('list')+'目录'
+ $('editToc').hidden=!showOutline;rail.hidden=showOutline;$('outline').hidden=!showOutline;$('outlineSwitch').innerHTML=showOutline?icon('grid')+'缩略图':icon('list')+'目录'
  if(!showOutline||grid||!side)return
  let box=$('outline');box.replaceChildren()
  for(let [idx,d] of docs.entries()){
+ if(idx!==current().d)continue
  let first=pages.findIndex(p=>p.d===idx)
  if(first<0)continue
  let file=document.createElement('button')
  file.textContent=d.name;file.className='file';file.onclick=()=>{saveLocation();goto(first)};box.append(file)
+ if(pages.some(p=>p.d===idx&&p.toc!==undefined)){
+ let found=false
+ pages.forEach((p,i)=>{
+ if(p.d!==idx)return
+ for(let item of p.toc||[]){
+ found=true
+ let entry=document.createElement('button')
+ entry.textContent=item.title
+ entry.style.paddingLeft=10+12*Math.min(item.level-1,5)+'px'
+ entry.onclick=()=>{saveLocation();goto(i);all('#outline button').forEach(b=>b.classList.toggle('current',b===entry))}
+ box.append(entry)
+ }
+ })
+ if(!found)box.append('暂无目录')
+ continue
+ }
  let items=[]
  try{items=await d.view.getOutline()||[]}catch{}
  if(request!==outlineRevision)return

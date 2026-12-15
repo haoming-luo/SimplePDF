@@ -5,6 +5,9 @@ qa/
 *.cjs
 !smoke.cjs
 !desktop/main.cjs
+!desktop/preload.cjs
+!home-test.cjs
+!navigation-test.cjs
 .DS_Store
 node_modules/
 __pycache__/

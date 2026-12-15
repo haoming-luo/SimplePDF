@@ -10,7 +10,7 @@ book:'M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14',
 folder:'M2 18V5q0-1 2-1h5l2 3h9q2 0 2 2v1M2 19l3-8h18l-3 9H3z',
 help:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M9 9a3 3 0 1 1 5 2l-2 2v1M12 17h.1',
 sign:'M2 18C9 15 16 2 11 3S1 22 9 17c5-3 3-8 1-4s2 7 5 3 2 1 7-1M3 21h18',
-lock:'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3M12 14v3',
+shieldCheck:'M12 2.5C9.5 4.3 6.7 5.2 3.8 5.6v6.2c0 4.3 3.5 7.6 8.2 9.7 4.7-2.1 8.2-5.4 8.2-9.7V5.6C17.3 5.2 14.5 4.3 12 2.5ZM8.3 11.9l2.5 2.5 5-5.1',
 side:'M4 4h16q2 0 2 2v12q0 2-2 2H4q-2 0-2-2V6q0-2 2-2M9 4v16',
 find:'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6',
 undo:'M9 5 3 10l6 5M4 10h10q7 0 7 9',
@@ -20,7 +20,7 @@ export:'M4 15v4q0 2 2 2h12q2 0 2-2v-4M12 3v12m-5-5 5 5 5-5',
 text:'M4 7V4h16v3M12 4v16M8 20h8',image:'M3 4h18v16H3zM3 17l5-5 4 4 5-6 4 5M10 8a1.5 1.5 0 1 1-3 0 1.5 1.5 0 1 1 3 0',
 pen:'M3 21l1-5L17 3q1-1 3 1t1 3L8 20zM14 6l4 4',
 marker:'M4 15 16 3l5 5L9 20zM6 17l-3 4h5M11 8l5 5',
-rotate:'M3 12a9 9 0 1 0 3-7L3 8M3 3v5h5',
+rotate:'M4 8V3m0 5h5M4 8a9 9 0 0 1 16 3M4 13h12v8H4z',
 focus:'M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6',
 fit:'M5 3h14v18H5zM9 12h6M12 9v6',copy:'M8 8h12v13H8zM4 17V3h12',
 bin:'M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7',
@@ -48,7 +48,18 @@ function markDirty(state){changed=state;window.webkit?.messageHandlers?.state?.p
 function origin(p){return docs[p.d]}
 function dims(p){let q=origin(p).pdf.getPage(p.n-1),{width:w,height:h}=q.getCropBox();return (q.getRotation().angle+p.r)%180?{w:h,h:w}:{w,h}}
 function position(el,m){Object.assign(el.style,{left:m.x*100+'%',top:m.y*100+'%',width:m.w*100+'%',height:m.h*100+'%'})}
-let savedPages=null
+let savedPages=[]
+function expectedPages(){
+ let keys=new Set(docs.map(d=>d.key)),saved=new Set(savedPages.map(p=>p.key))
+ return savedPages.filter(p=>keys.has(p.key)).concat(docs.filter(d=>!saved.has(d.key)).flatMap(d=>d.items))
+}
+function differs(actual,expected){
+ return actual.length!==expected.length||actual.some((p,i)=>{
+ let q=expected[i]
+ return p.id!==q.id||p.r!==q.r||p.folio!==q.folio||p.toc!==q.toc||(p.marks!==q.marks&&JSON.stringify(p.marks)!==JSON.stringify(q.marks))
+ })
+}
+function syncDirty(){markDirty(differs(pages,expectedPages()))}
 function snapshot(label){
  let el=reader.children[at]
  return {pages,at,docs,selected:new Set(selected),label,offset:el?.offsetHeight?(reader.scrollTop-el.offsetTop)/el.offsetHeight:null}
@@ -62,23 +73,30 @@ function historyLabels(){
 }
 function commit(next,index=at,files=docs,keep,label){
  checkpoint(label||(files!==docs?'插入文件':next.length>pages.length?'复制页面':next.length<pages.length?'移除页面':next.some((p,i)=>p.id!==pages[i].id)?'页面排序':'旋转页面'))
- pages=next;docs=files;selected=new Set(keep||[]);at=clamp(index,0,pages.length-1);markDirty(true);refresh()
+ pages=renumber(next);docs=files;selected=new Set(keep||[]);at=clamp(index,0,pages.length-1);syncDirty();refresh()
 }
 function revert(from,to){
  if(!from.length)return
- let a=from.pop();to.push(snapshot(a.label));({pages,at,docs,selected}=a);markDirty(savedPages!==pages);refresh()
+ let a=from.pop(),prior=pages;to.push(snapshot(a.label))
+ let marksOnly=!grid&&a.docs===docs&&a.pages.length===pages.length&&a.pages.every((p,i)=>p.id===pages[i].id&&p.r===pages[i].r&&p.folio===pages[i].folio&&p.toc===pages[i].toc)
+ if(marksOnly){
+ pages=a.pages;syncDirty();deselect()
+ redrawChanges(prior)
+ return
+ }
+ ;({pages,at,docs,selected}=a);syncDirty();refresh()
  if(!grid&&a.offset!=null){let el=reader.children[at];reader.scrollTop=el.offsetTop+el.offsetHeight*a.offset}
  warn((from===historyStack?'已撤销':'已重做')+a.label)
 }
 actions.undo=()=>revert(historyStack,future);actions.redo=()=>revert(future,historyStack)
 actions.home=()=>{
- function reset(){drawTabs(true);placement=null;clearTimeout(timer);$("toast").hidden=true;session++;savedPages=null;trail=[];$('back').hidden=true;showOutline=false;clearSignature();for(let url of thumbs.values())URL.revokeObjectURL(url);thumbs.clear();markDirty(false);for(let d of docs)d.view.destroy();docs=[];pages=[];selected.clear();historyStack=[];future=[];at=0;zoom='auto';side=true;grid=false;start='';tool='';active=null;document.body.classList.remove('focus');$('work').hidden=true;$('home').hidden=false;reader.replaceChildren();board.replaceChildren();rail.replaceChildren();$('query').value='';$('search').hidden=true;clearSearch();$('ink').getContext('2d').clearRect(0,0,1560,555);$('words').value='';$('name').value='';joinDraft=null}
- if(changed)msg('关闭当前文档？','未导出的改动将丢失。','关闭文档',reset);else reset()
+ function reset(){dismissSign();cancelPinch();drawTabs(true);placement=null;clearTimeout(timer);$("toast").hidden=true;session++;savedPages=[];trail=[];$('back').hidden=true;showOutline=false;clearSignature();for(let url of thumbs.values())URL.revokeObjectURL(url);thumbs.clear();markDirty(false);for(let d of docs)d.view.destroy();docs=[];pages=[];selected.clear();historyStack=[];future=[];at=0;zoom='auto';side=true;grid=false;start='';tool='';active=null;document.body.classList.remove('focus');$('work').hidden=true;$('home').hidden=false;reader.replaceChildren();board.replaceChildren();rail.replaceChildren();$('query').value='';$('search').hidden=true;clearSearch();$('ink').getContext('2d').clearRect(0,0,1560,555);$('words').value='';$('name').value='';joinDraft=null}
+ if(changed)msg(docs.length>1?'关闭全部 PDF？':'关闭当前文档？','未导出的改动将丢失。','关闭文档',reset);else reset()
 }
-actions.help=()=>msg('Simple PDF','拖入一份文件直接阅读，继续拖入可追加页面。\n\n在左侧拖动缩略图，或进入「整理」批量操作。整理时直接点选多页，再点取消，按住 Shift 连选。\n\n点击签名后直接书写。拖动图层移动，拉右下角调整大小。双击文字图层可重新编辑。右键点击纸面可指定插入位置。\n\n⌘ O  打开或追加文件      ⌘ F  查找\n⌘ S  导出副本                 ⌘ Z  撤销\nEsc  退出专注阅读或取消当前工具\n\n所有处理都在本机完成。关闭前请导出需要保留的内容。')
+actions.help=()=>msg('Simple PDF','拖入 PDF，开始阅读。\n选中文字，随手标注。\n在「整理」中拖动排序，另存为新 PDF。')
 actions.open=()=>{$('files').click()}
 document.querySelector('.hero').onclick=e=>{if(!e.target.closest('button'))actions.open()}
-all('[data-start]').forEach(b=>b.onclick=()=>{start=b.dataset.start;actions.open()})
+all('[data-start]').forEach(b=>b.onclick=()=>{start=b.dataset.start;if(start==='join'){start='';actions.join()}else actions.open()})
 $('open').addEventListener('click',()=>start='',true)
 $('files').oncancel=()=>start=''
 $('files').onchange=e=>{let files=[...e.target.files];e.target.value='';addFiles(files)}
@@ -94,18 +112,20 @@ async function addFiles(files,pos=pages.length){
  if(!view.numPages||view.numPages!==pdf.getPageCount())throw Error()
  let items=pdf.getPages().map((q,i)=>({id:++uid,n:i+1,d:list.length,r:0,marks:[]}))
  list.push({key:++uid,pdf,view,name:file.name,items,txt:new Map()})
- extra.push(...items)
+ extra.push(...items);rememberFile(file)
  }catch(e){console.error(e);errors.push(file.name)}
  }
  progress()
  if(extra.length){
+ if(!initial&&!grid){rememberReading();zoom='auto';trail=[];$('back').hidden=true}
  $('home').hidden=true;$('work').hidden=false
- if(initial){docs=list;pages=extra;savedPages=list.length===1?pages:null;at=0;grid=start==='grid';markDirty(list.length>1);refresh()}
+ if(initial){docs=list;pages=extra;savedPages=[];at=0;grid=start==='grid';syncDirty();refresh()}
  else {commit([...pages.slice(0,pos),...extra,...pages.slice(pos)],pos,list,[extra[0].id]);warn('已加入 '+extra.length+' 页')}
- if(join||start==='join')actions.join(join);if(start==='split')actions.split();if(start==='sign')actions.sign()
+ if(join||start==='join')actions.join(join);if(start==='split')actions.split()
  }
  start=''
- if(join&&!extra.length)actions.join(true)
+ if(join&&!extra.length&&!errors.length)actions.join(true)
+ if(errors.length&&join){actions.join(true);$('sample').textContent='无法打开：'+errors.join('、');return}
  if(errors.length)msg('以下文件无法打开',errors.join('\n')+'\n请检查文件是否加密，或是否为有效的 PDF。')
 }
 function refresh(){
@@ -113,7 +133,7 @@ function refresh(){
  if(grid&&selected.size===1&&!pages.some(p=>selected.has(p.id)))selected.clear()
  if(!grid&&(!selected.size||!pages.some(p=>selected.has(p.id))))selected=new Set([current().id])
  let name=docs[0].name.replace(/\.pdf$/i,'')
- $('doc').firstChild.textContent=docs.length===1?name:name+' 等 '+docs.length+' 份文件'
+ $('doc').firstChild.textContent=grid&&docs.length>1?name+' 等 '+docs.length+' 份文件':origin(current()).name.replace(/\.pdf$/i,'')
  $('doc').title=docs.map(d=>d.name).join('\n')
  $('doc').lastChild.textContent=pages.length+' 页'+(changed?'  ·  已修改':'')
  historyLabels();btn('undo').disabled=!historyStack.length;btn('redo').disabled=!future.length

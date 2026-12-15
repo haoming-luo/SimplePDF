@@ -14,9 +14,16 @@ resources=[p for sub in ['cmaps','standard_fonts','wasm'] for p in (root/'pdfjs-
 s+='<template>'+html.escape('\n'.join(read(p) for p in resources if p.name.startswith('LICENSE')))+'</template>'
 s+='<script>const packed='+json.dumps({p.name:base64.b64encode(p.read_bytes()).decode() for p in resources if p.suffix in ['.bcmap','.ttf','.pfb','.wasm']})+';class LocalPDFData{async fetch({filename}){if(!Object.hasOwn(packed,filename))throw Error("Missing PDF resource");return Uint8Array.from(atob(packed[filename]),ch=>ch.charCodeAt(0))}}</script>'
 s+='<script>const pdfjs=globalThis.pdfjsLib;\n'
-s+='\n'.join(read(f+'.js') for f in ['icons','reader','move','engine','forms','marks','outline','gesture','links','ink','favorites','placement','peek','workbench','mac'])+'\n</script>'
+s+='\n'.join(read(f+'.js') for f in ['icons','reader','move','engine','forms','marks','outline','gesture','links','ink','favorites','placement','peek','workbench','selection','precision','scan','mac','home','publish'])+'\n</script>'
 P('dist').mkdir(exist_ok=True)
 page=read('layout.html').replace('LOGO_DATA',base64.b64encode(P('logo.png').read_bytes()).decode()).replace('/*styles*/',read('style.css')).replace('<!--art-->',read('paper.svg')).replace('<!--bundle-->',s)
 for d in ['dist','dist/Simple PDF.app/Contents/Resources']:
- if P(d).exists():P(d+'/Simple PDF.html').write_text(page.replace('LOGO_DATA',base64.b64encode(P('logo.png').read_bytes()).decode()))
+ if not P(d).exists():continue
+ extra=''
+ if d=='dist':
+  o=root/'ocr'
+  payload=read(o/'tesseract-core-simd-lstm.wasm.js')+'\n'+read('ocr-worker.js')
+  payload=payload.replace('LANGDATA',json.dumps({lang:base64.b64encode((o/(lang+'.traineddata')).read_bytes()).decode() for lang in ['chi_sim','eng']}))
+  extra='<template>'+html.escape('Tesseract.js-core 6.0.0 and tessdata_fast: '+read(o/'LICENSE'))+'</template><script id="ocr-source" type="text/plain">'+payload.replace('</script','<\\/script')+'</script>'
+ P(d+'/Simple PDF.html').write_text(page.replace('LOGO_DATA',base64.b64encode(P('logo.png').read_bytes()).decode()).replace('</body>',extra+'</body>'))
 

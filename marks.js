@@ -1,6 +1,6 @@
 let color='#182439',stroke=false,dirty=false,editing=null
 function setTool(k){
- tool=k;reader.classList.toggle('drawing',!!k)
+ reader.classList.toggle('selectInk',k==='highlight');tool=k;reader.classList.toggle('drawing',!!k)
  for(let t of ['pen','highlight'])btn(t).classList.toggle('on',tool===t)
 }
 function deselect(){active=null;all('.mark.active').forEach(m=>m.classList.remove('active'))}
@@ -13,7 +13,7 @@ function change(i,list,index){
  let p=pages[i],q={...p,marks:list}
  checkpoint(list.length>pages[i].marks.length?'添加标记':list.length<pages[i].marks.length?'删除标记':'调整标记');historyLabels()
  pages=pages.slice();pages[i]=q;at=i;selected=new Set([q.id]);anchor=i
- markDirty(true);$('doc').lastChild.textContent=pages.length+' 页 · 已修改'
+ syncDirty();$('doc').lastChild.textContent=pages.length+' 页'+(changed?' · 已修改':'')
  btn('undo').disabled=false;btn('redo').disabled=true;sync()
  active=index==null?null:{i,index}
  let el=reader.children[i];el.item=q;paintMarks(el)
@@ -24,12 +24,19 @@ function change(i,list,index){
 }
 function eraseMark(){if(active){let {i,index}=active;change(i,pages[i].marks.filter((_,j)=>j!==index))}}
 function paintMarks(el){
- el.querySelectorAll('.mark').forEach(n=>n.remove())
+ el.querySelectorAll('.mark').forEach(n=>n.remove());paintFolio(el,el.item)
  let i=el.index
  el.item.marks.forEach((m,index)=>{
  let box=document.createElement('div')
- box.className='mark'+(active?.i===i&&active.index===index?' active':'')
+ box.className='mark'+(m.textInk?' textInk':'')+(active?.i===i&&active.index===index?' active':'')
  box.innerHTML='<img draggable="false"><button class="del" title="删除">×</button><div class="handle"></div>';box.firstChild.src=m.src
+ if(m.area){
+ box.classList.add('area')
+ box.lastChild.dataset.edge='se'
+ for(let edge of ['e','s','w','n','nw','ne','sw']){
+ let grip=document.createElement('div');grip.className='handle';grip.dataset.edge=edge;box.append(grip)
+ }
+ }
  position(box,m);el.append(box)
  box.onpointerdown=e=>{
  if(e.button!==0)return
@@ -39,15 +46,23 @@ function paintMarks(el){
  box.setPointerCapture(e.pointerId)
  box.onpointermove=f=>{
  let dx=(f.clientX-e.clientX)/rect.width,dy=(f.clientY-e.clientY)/rect.height
- if(resize){
+ if(resize&&m.area){
+ let edge=e.target.dataset.edge
+ let right=m.x+m.w,bottom=m.y+m.h
+ if(edge.includes('e'))a.w=clamp(m.w+dx,6/rect.width,1-m.x)
+ if(edge.includes('s'))a.h=clamp(m.h+dy,6/rect.height,1-m.y)
+ if(edge.includes('w')){a.x=clamp(m.x+dx,0,right-6/rect.width);a.w=right-a.x}
+ if(edge.includes('n')){a.y=clamp(m.y+dy,0,bottom-6/rect.height);a.h=bottom-a.y}
+ }else if(resize){
  let k=clamp(1+(Math.abs(dx)>Math.abs(dy)?dx/m.w:dy/m.h),.012/m.w,Math.min((1-m.x)/m.w,(1-m.y)/m.h))
  a.w=m.w*k;a.h=m.h*k
  }else{a.x=clamp(m.x+dx,0,1-m.w);a.y=clamp(m.y+dy,0,1-m.h)}
  position(box,a)
  }
- box.onlostpointercapture=()=>{
+ box.onlostpointercapture=event=>{
+ event.stopPropagation();box.onlostpointercapture=null
  box.onpointermove=null
- if(a.x!==m.x||a.y!==m.y||a.w!==m.w){let list=pages[i].marks.slice();list[index]=a;change(i,list,index)}
+ if(a.x!==m.x||a.y!==m.y||a.w!==m.w||a.h!==m.h){let list=pages[i].marks.slice();list[index]=a;change(i,list,index)}
  }
  }
  box.oncontextmenu=e=>markMenu(e,i,index,box,m)
@@ -109,7 +124,7 @@ async function insertImage(f){
 }
 let ink=$('ink'),pen=ink.getContext('2d')
 $('wipe').onclick=()=>{signatureImage=null;strokes=[];drawSignature()}
-actions.sign=()=>{renderFavorites();$('saveSig').checked=false;chooseInk(color);$('wipe').click();$('pad').showModal()}
+function editSignature(){renderFavorites();$('saveSig').checked=false;chooseInk(color);$('wipe').click();$('pad').showModal()}
 
 
 
@@ -126,7 +141,7 @@ function sheetPointer(e,el){
  deselect()
  let i=el.index
  at=i;selected=new Set([el.item.id]);sync();reveal(rail,rail.children[i])
- if(!tool)return
+ if(!tool||tool==='highlight'&&e.target.closest('.txt span')&&!e.altKey)return
  e.preventDefault();el.setPointerCapture(e.pointerId)
  let r=el.getBoundingClientRect(),s=Math.min(2,3800/Math.max(r.width,r.height)),c=document.createElement('canvas')
  c.className='layer';c.width=r.width*s;c.height=r.height*s;el.append(c)
@@ -142,13 +157,16 @@ function sheetPointer(e,el){
  l=Math.min(x,a);t=Math.min(y,v);right=Math.max(x,a);b=Math.max(y,v)
  }
  }
- el.onlostpointercapture=()=>{
+ el.onlostpointercapture=event=>{
+ if(event.target!==el)return
+ el.onlostpointercapture=null
  el.onpointermove=null;c.remove()
  if(right-l+b-t<3)return
  let pad=ctx.lineWidth;l=Math.max(0,Math.floor(l-pad));t=Math.max(0,Math.floor(t-pad))
  let pic=document.createElement('canvas');pic.width=Math.min(c.width,Math.ceil(right+pad))-l;pic.height=Math.min(c.height,Math.ceil(b+pad))-t
  pic.getContext('2d').drawImage(c,-l,-t)
- let m={x:l/c.width,y:t/c.height,w:pic.width/c.width,h:pic.height/c.height,src:pic.toDataURL()}
- change(i,[...el.item.marks,m])
+ let m={area:tool==='highlight',x:l/c.width,y:t/c.height,w:pic.width/c.width,h:pic.height/c.height,src:pic.toDataURL()}
+ if(m.area){setTool('');warn('拖动边缘调整宽高，拖动中间移动')}
+ change(i,[...el.item.marks,m],m.area?el.item.marks.length:null)
  }
 }

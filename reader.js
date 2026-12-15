@@ -1,10 +1,43 @@
 let pendingMatch=null,hudTimer,paintTimer,queue=[],workers=0,tracking=0,revision=0,queryId=0,results=[],hit=0
 const thumbs=new Map()
+let readingOrder=[],localPage=new Map()
+function activeIndices(){
+ return grid?pages.map((_,i)=>i):readingOrder
+}
+function activePages(){return grid?pages:readingOrder.map(i=>pages[i])}
+function rememberReading(){
+ if(grid||!pages.length||reader.children[at]?.item!==current())return
+ let el=reader.children[at]
+ origin(current()).spot={id:current().id,zoom,offset:(reader.scrollTop-el.offsetTop)/el.offsetHeight,x:reader.scrollLeft}
+}
+function switchDocument(dest){
+ if(grid)return goto(dest,true)
+ if(pages[dest].d===current().d)return
+ rememberReading()
+ actions.closeSearch();$('query').value='';trail=[];$('back').hidden=true
+ deselect();setTool('');at=anchor=dest;selected=new Set([current().id])
+ let spot=origin(current()).spot
+ zoom=spot?.zoom??'auto'
+ layout();syncSidebar();sync()
+ if(spot?.id===current().id){
+ let page=reader.children[at]
+ reader.scrollTop=page.offsetTop+spot.offset*page.offsetHeight
+ reader.scrollLeft=spot.x
+ }
+}
 function touchHUD(){
  clearTimeout(hudTimer);$('hud').classList.remove('idle')
  hudTimer=setTimeout(()=>$('hud').classList.add('idle'),1900)
 }
+function syncSidebar(){
+ rail.source=current().d
+ if(showOutline){updateOutline();return}
+ for(let el of rail.children)el.hidden=el.item.d!==rail.source
+ reveal(rail,rail.children[at])
+}
 function showView(){
+ clearTimeout(settleTimer);fastScroll=false;lastScrollTime=0
+ cancelPinch()
  document.body.classList.remove('focus')
  btn('read').classList.toggle('on',!grid);btn('grid').classList.toggle('on',grid)
  btn('side').disabled=grid;btn('find').disabled=grid
@@ -12,9 +45,9 @@ function showView(){
  $('arrange').hidden=board.hidden=$('gridFoot').hidden=!grid
  document.querySelector('aside').hidden=grid||!side
  cancelPaint();queue=[];revision++;watch.disconnect();tiles.disconnect()
- board.replaceChildren();rail.replaceChildren()
+ board.replaceChildren();rail.replaceChildren();rail.source=null
  if(grid){reader.replaceChildren();populate(board);goto(at,true)}
- else{if(side)populate(rail);layout();goto(at,true)}
+ else{if(side){populate(rail);syncSidebar()};layout();goto(at,true)}
  updateOutline()
  sync()
 }
@@ -35,17 +68,20 @@ function keepSpot(change){
 actions.side=()=>{if(!grid)keepSpot(()=>{side=!side;showView()})}
 actions.focus=()=>keepSpot(()=>{document.body.classList.toggle('focus');actions.closeSearch();layout()})
 function updateState(){
- $('total').textContent='/ '+pages.length
- if(document.activeElement!==$('page'))$('page').value=at+1
+ let index=grid?at:localPage.get(at),count=grid?pages.length:readingOrder.length
+ $('total').textContent='/ '+count
+ if(!grid){$('doc').firstChild.textContent=origin(current()).name.replace(/\.pdf$/i,'');$('doc').lastChild.textContent=count+' 页'+(changed?' · 已修改':'')}
+ if(document.activeElement!==$('page'))$('page').value=index+1
  $('scale').textContent=Math.round(scale*100)+'%'
- btn('prev').disabled=!at;btn('next').disabled=at===pages.length-1
+ btn('prev').disabled=!index;btn('next').disabled=index===count-1
 }
-function sync(){
- syncTabs()
- btn('all').textContent=selected.size===pages.length?'取消全选':'全选'
- for(let key of ['retain','copy','relocate'])btn(key).disabled=!selected.size||(key==='retain'&&selected.size===pages.length)
+function sync(previous){
+ syncTabs();updateRecognition()
+ btn('clearSelection').disabled=!selected.size;btn('all').disabled=selected.size===pages.length
+ for(let key of ['retain','copy'])btn(key).disabled=!selected.size||(key==='retain'&&selected.size===pages.length)
  for(let b of all('[data-do=rotate]'))b.disabled=!selected.size
- for(let el of (grid?board:rail).children){el.tabIndex=el.index===at?0:-1;el.classList.toggle('sel',selected.has(el.item.id));el.setAttribute('aria-pressed',String(selected.has(el.item.id)))}
+ let tilesToSync=!grid&&Number.isInteger(previous)?[rail.children[previous],rail.children[at]].filter(Boolean):(grid?board:rail).children
+ for(let el of tilesToSync){el.tabIndex=el.index===at?0:-1;el.classList.toggle('sel',selected.has(el.item.id));el.setAttribute('aria-pressed',String(selected.has(el.item.id)))}
  $('status').textContent=pages.length+' 页 · 已选 '+selected.size+' 页'
  btn('remove').disabled=!selected.size||selected.size===pages.length
  updateState()
@@ -56,81 +92,122 @@ function reveal(box,el){
  if(b.top<a.top||b.bottom>a.bottom)box.scrollTop+=b.top-a.top-(a.height-b.height)/2
 }
 function goto(i,keep=false){
+ if(!grid&&!localPage.has(i))return
  at=clamp(i,0,pages.length-1)
  if(!keep){deselect();selected=new Set([current().id]);anchor=at}
  if(grid)reveal(board,board.children[at])
  else{
  tracking=performance.now()+120
  if((zoom==='width'||zoom==='fit')&&Math.abs(dims(current()).w*scale-reader.children[at].offsetWidth)<1){
- let {w,h}=dims(current()),target=(reader.clientWidth-46)/w
+ let {w,h}=dims(current()),target=(reader.clientWidth-(native?40:46))/w
  if(zoom==='fit')target=Math.min(target,(reader.clientHeight-55)/h)
  if(Math.abs(target-scale)>.006)layout()
  }
  reader.scrollTop=reader.children[at].offsetTop-20
+ if(side&&rail.source!==current().d)syncSidebar()
  reveal(rail,rail.children[at]);touchHUD()
  }
  sync()
 }
-actions.next=()=>goto(at+1);actions.prev=()=>goto(at-1)
+actions.next=()=>goto(readingOrder[localPage.get(at)+1]);actions.prev=()=>goto(readingOrder[localPage.get(at)-1])
 $('page').onfocus=e=>e.target.select()
-$('page').onchange=e=>{let n=+e.target.value;if(Number.isInteger(n)&&n>0)goto(n-1);e.target.value=at+1}
+$('page').onchange=e=>{let n=+e.target.value;if(Number.isInteger(n)&&n>0)goto(readingOrder[n-1]);e.target.value=localPage.get(at)+1}
 $('page').onkeydown=e=>{if(e.key==='Enter')e.target.blur()}
 function layout(preserve=false){
+ cancelPinch()
  if(grid||!pages.length)return
+ readingOrder=pages.flatMap((p,i)=>p.d===current().d?[i]:[])
+ localPage=new Map(readingOrder.map((i,j)=>[i,j]))
  let old=reader.children[at],frac=preserve&&old?(reader.scrollTop-old.offsetTop)/old.offsetHeight:0
+ let readerCache=new Map()
+ for(let canvas of reader.querySelectorAll('.sheet>canvas'))readerCache.set(canvas.parentNode.item,canvas)
  cancelPaint();watch.disconnect();reader.replaceChildren()
- let {w,h}=dims(current()),fitWidth=(reader.clientWidth-46)/w
+ let {w,h}=dims(current()),fitWidth=(reader.clientWidth-(native?40:46))/w
  scale=zoom==='auto'?Math.min(fitWidth,1.26):zoom==='width'?fitWidth:zoom==='fit'?Math.min(fitWidth,(reader.clientHeight-55)/h):zoom
  scale=clamp(scale,.04,6)
  let frag=document.createDocumentFragment()
  for(let [i,p] of pages.entries()){
  let dim=dims(p),el=document.createElement('div')
- el.item=p;el.index=i;el.className='sheet'
+ el.item=p;el.index=i;el.className='sheet';el.hidden=!localPage.has(i)
  el.style.marginInline=zoom==='width'||zoom==='fit'?'auto':''
  el.style.width=dim.w*scale+'px';el.style.height=dim.h*scale+'px'
+ let previous=readerCache.get(p)
+ if(previous){el.append(previous);paintMarks(el)}
  el.oncontextmenu=e=>paperMenu(e,el);el.onpointerdown=e=>sheetPointer(e,el);frag.append(el)
  }
- reader.append(frag);for(let el of reader.children)watch.observe(el)
+ reader.append(frag);for(let i of readingOrder)watch.observe(reader.children[i])
  tracking=performance.now()+120
  let el=reader.children[at]
  reader.scrollTop=el.offsetTop+frac*el.offsetHeight-(!preserve?20:0)
  reader.scrollLeft=zoom==='width'||zoom==='fit'?0:(reader.scrollWidth-reader.clientWidth)/2
  touchHUD();updateState()
 }
+function manualZoom(z){return clamp(z,Math.min(.4,scale),Math.max(4,scale))}
 function setZoom(z){keepSpot(()=>{zoom=z;layout()})}
-actions.width=()=>setZoom('width');actions.in=()=>setZoom(scale*1.2);actions.out=()=>setZoom(scale/1.2);actions.zoom=()=>setZoom(zoom==='width'?'fit':'width');actions.fit=()=>{zoom='fit';layout();goto(at,true)}
+actions.width=()=>setZoom('width');actions.in=()=>setZoom(manualZoom(scale*1.15));actions.out=()=>setZoom(manualZoom(scale/1.15));actions.zoom=()=>setZoom(zoom==='width'?'fit':'width');actions.fit=()=>{zoom='fit';layout();goto(at,true)}
 window.onresize=()=>{clearTimeout(paintTimer);paintTimer=setTimeout(()=>layout(true),110)}
 
 reader.onmousemove=e=>{if(e.clientY>innerHeight-94)touchHUD()}
+let settleTimer,fastScroll=false,lastScrollTime=0,lastScrollY=0
+function resumePaint(){
+ fastScroll=false
+ queueRecognition()
+ queue=queue.filter(([el])=>el.visible&&el.isConnected&&!el.done)
+ queue.sort(([a,smallA],[b,smallB])=>Number(smallA)-Number(smallB)||Math.abs(a.index-at)-Math.abs(b.index-at))
+ pump()
+}
 reader.onscroll=()=>{
+ queueRecognition()
  touchHUD()
  if(grid||!pages.length||performance.now()<tracking)return
- let t=reader.scrollTop+reader.clientHeight*.35,i=at
- while(i<pages.length-1&&reader.children[i+1].offsetTop<t)i++
- while(i>0&&reader.children[i].offsetTop>t)i--
- if(reader.scrollTop>10&&reader.scrollHeight-reader.clientHeight-reader.scrollTop<3)i=pages.length-1
- if(i!==at){deselect();at=i;anchor=i;selected=new Set([current().id]);sync();reveal(rail,rail.children[i])}
+ let now=performance.now(),y=reader.scrollTop,dt=now-lastScrollTime
+ let distance=Math.abs(y-lastScrollY)
+ lastScrollTime=now;lastScrollY=y
+ if(fastScroll||distance>reader.clientHeight*.65||dt<110&&distance>Math.max(65,dt*3)){
+ fastScroll=true;clearTimeout(settleTimer);settleTimer=setTimeout(resumePaint,65)
+ }
+ let t=y+reader.clientHeight*.35,i=at
+ let pos=localPage.get(i)
+ if(t<reader.children[i].offsetTop||pos+1<readingOrder.length&&reader.children[readingOrder[pos+1]].offsetTop<t){
+ let lo=0,hi=readingOrder.length
+ while(lo+1<hi){
+ let mid=(lo+hi)>>1
+ if(reader.children[readingOrder[mid]].offsetTop<=t)lo=mid;else hi=mid
+ }
+ i=readingOrder[lo]
+ }
+
+
+ if(reader.scrollTop>10&&reader.scrollHeight-reader.clientHeight-reader.scrollTop<3)i=readingOrder.at(-1)
+ if(i!==at){let previous=at;deselect();at=i;anchor=i;selected=new Set([current().id]);sync(previous);reveal(rail,rail.children[i])}
 }
 function populate(box){
  let frag=document.createDocumentFragment()
  for(let [i,p] of pages.entries()){
  let el=document.createElement('div'),{w,h}=dims(p)
  el.item=p;el.index=i;el.className='tile'
+ if(box===rail)el.hidden=p.d!==current().d
  el.tabIndex=i===at?0:-1;el.setAttribute('role','button')
  el.setAttribute('aria-label','第 '+(i+1)+' 页，'+origin(p).name+' 原第 '+p.n+' 页')
  el.title=origin(p).name+' · 第 '+p.n+' 页'
- el.innerHTML='<div class="frame"><div class="thumb"></div></div><div class="cap">'+(i+1)+(docs.length>1?'<span>'+badge(p)+'</span>':'')+(p.marks.length?' ✎':'')+'</div>'
+ el.innerHTML='<div class="frame"><div class="thumb"></div></div><div class="cap">'+(box===rail?p.n:i+1)+(box===board&&docs.length>1?'<span>'+badge(p)+'</span>':'')+(p.marks.length?' ✎':'')+'</div>'
  let thumb=el.querySelector('.thumb');thumb.style.aspectRatio=w+'/'+h
  if(w/h<.78)thumb.style.height='100%';else thumb.style.width='100%'
+ if(box===rail){
+ el.onclick=e=>{el.focus({preventScroll:true});pick(i,e)}
+ el.oncontextmenu=e=>e.preventDefault()
+ el.ondragstart=e=>e.preventDefault()
+ }else{
  el.onpointerdown=e=>beginDrag(e,el,box)
  el.ondblclick=()=>{at=i;actions.read();goto(i)}
  el.oncontextmenu=e=>menuAt(e,el)
+ }
  frag.append(el)
  }
  box.append(frag);for(let el of box.children)tiles.observe(el)
 }
 function paintThumb(el,src){
- let a=el.querySelector('.thumb'),img=new Image();img.src=src;img.draggable=false;a.replaceChildren(img)
+ let a=el.querySelector('.thumb'),img=new Image();img.src=src;img.draggable=false;a.replaceChildren(img);paintFolio(a,el.item)
  for(let m of el.item.marks){let b=new Image();b.src=m.src;position(b,m);a.append(b)}
 }
 const painting=new Set()
@@ -140,81 +217,169 @@ function cancelPaint(){
 function enqueue(el,small){
  el.visible=true
  if(el.loading||el.done)return
- if(!small)queue.unshift([el,small]);else queue.push([el,small])
+ if(!small&&el.index===at)queue.unshift([el,small])
+ else queue.push([el,small])
  pump()
 }
 function pump(){
+ if(fastScroll&&!grid)return
+ if(!grid&&reader.children[at]?.loading&&!reader.children[at].done)return
  while(workers<2&&queue.length){
  let [el,small]=queue.shift()
  if(!el.isConnected||el.loading||!el.visible||el.done)continue
  workers++;el.loading=true;painting.add(el)
  paintPage(el,small).catch(e=>{if(el.isConnected&&e.name!=='RenderingCancelledException'){console.error(e);el.title='此页预览失败';if(!small)warn('第 '+(el.index+1)+' 页预览失败')}}).finally(()=>{workers--;painting.delete(el);el.job=null;el.loading=false;if(el.visible&&el.isConnected&&el.retry&&!el.done){el.retry=false;enqueue(el,small)}pump()})
+ if(!small&&el.index===at&&!grid)return
  }
 }
-const tiles=new IntersectionObserver(entries=>{for(let e of entries){if(e.isIntersecting)enqueue(e.target,true);else e.target.visible=false}},{rootMargin:'260px'})
+const tiles=new IntersectionObserver(entries=>{for(let e of entries){if(e.isIntersecting)enqueue(e.target,true);else{e.target.visible=false;if(e.target.job){e.target.retry=true;e.target.job.cancel()}}}},{rootMargin:'260px'})
 const watch=new IntersectionObserver(entries=>{
  for(let e of entries){
  let el=e.target
- if(e.isIntersecting)enqueue(el,false)
- else{el.visible=false;if(el.job){el.retry=true;el.job.cancel()}if(el.done){el.replaceChildren();el.done=false}}
+ if(e.isIntersecting){
+ if(!el.done&&!el.firstChild&&el.isConnected){
+ let src=rail.children[el.index]?.querySelector('.thumb img')?.src
+ if(src){let preview=new Image();preview.className='quickPreview';preview.src=src;el.prepend(preview)}
+ }
+ enqueue(el,false)
+ }
+ else{el.visible=false;if(window.getSelection()?.containsNode(el,true))continue;if(el.job){el.retry=true;el.job.cancel()}if(el.done||el.firstChild&&!el.loading){el.replaceChildren();el.done=false}}
  }
 },{root:reader,rootMargin:'420px'})
 async function paintPage(el,small){
- let p=el.item,key=[origin(p).key,p.n,p.r,small?'s':'b'].join('-'),doc=origin(p)
+ let p=el.item,key=[origin(p).key,p.n,p.r,small?(grid?'g':'s'):'b'].join('-'),doc=origin(p)
  if(small&&thumbs.has(key)){paintThumb(el,thumbs.get(key));el.done=true;return}
  let pg=await doc.view.getPage(p.n)
  if(!el.isConnected||!el.visible){el.retry=true;return}
- let {w,h}=dims(p),s=small?620/Math.max(w,h):Math.min(scale*Math.max(2.2,devicePixelRatio*1.35),5200/Math.max(w,h),Math.sqrt(16000000/(w*h)))
+ let {w,h}=dims(p),s=small?(grid?620:420)/Math.max(w,h):Math.min(scale*Math.max(2.2,devicePixelRatio*1.35),5200/Math.max(w,h),Math.sqrt(16000000/(w*h)))
  let rotation=(pg.rotate+p.r+360)%360,v=pg.getViewport({scale:s,rotation}),c=document.createElement('canvas')
  c.width=Math.ceil(v.width);c.height=Math.ceil(v.height)
- el.job=pg.render({canvasContext:c.getContext('2d'),viewport:v,intent:'display'});await el.job.promise;el.job=null
+ el.job=pg.render({canvasContext:c.getContext('2d'),viewport:v,intent:native?'print':'display'});await el.job.promise;el.job=null
  if(!el.isConnected||!el.visible){el.retry=true;return}
  if(small){
  let blob=await new Promise(resolve=>c.toBlob(resolve,'image/jpeg',.96));if(!blob||!el.isConnected)return;let url=URL.createObjectURL(blob);thumbs.set(key,url);if(thumbs.size>200){let first=thumbs.keys().next().value;URL.revokeObjectURL(thumbs.get(first));thumbs.delete(first)}
  paintThumb(el,url);c.width=0
  }else{
- el.prepend(c);paintMarks(el)
+ el.querySelector(":scope > canvas,:scope > .quickPreview")?.remove();el.prepend(c);paintMarks(el)
  let txt=document.createElement('div');txt.className='txt'
  let v2=pg.getViewport({scale,rotation})
  txt.style.setProperty('--total-scale-factor',scale)
  el.insertBefore(txt,c.nextSibling)
  try{
- let layer=new pdfjs.TextLayer({textContentSource:await pg.getTextContent(),container:txt,viewport:v2})
- await layer.render();highlightText(el);if(pendingMatch===el){pendingMatch=null;reveal(reader,el.querySelector(".match"))}await links(el,pg,v2)
- }catch(e){console.warn(e)}
+ let layer=new pdfjs.TextLayer({textContentSource:pg.streamTextContent(),container:txt,viewport:v2})
+ await layer.render();await links(el,pg,v2)
+ }catch(e){txt.dataset.error=String(e);console.warn(e)}
  }
- el.done=true
+ if(!small&&el.isConnected){restoreRecognition(el);await document.fonts.ready;highlightText(el)}
+ el.done=true;if(!small)updateRecognition()
  if(!el.visible&&!small){el.replaceChildren();el.done=false}
  if(!small||grid)pg.cleanup()
 }
-function clearSearch(){pendingMatch=null;queryId++;results=[];hit=0;$('hits').textContent='';all('.match').forEach(n=>n.classList.remove('match','found'))}
+function clearSearch(){pendingMatch=null;queryId++;results=[];hit=0;$('hits').textContent='';pageMatches.clear();all('.searchMark').forEach(n=>n.remove())}
 actions.closeSearch=()=>{clearSearch();$('search').hidden=true}
 actions.find=()=>{if(grid)actions.read();$('search').hidden=false;$('query').focus();$('query').select();findText()}
-function highlightText(el){
- let q=$('query').value.toLowerCase().trim()
- if(!q||$('search').hidden)return
- for(let n of el.querySelectorAll('.txt span'))if(n.textContent.toLowerCase().includes(q))n.classList.add('match')
+// Match normalized text, but retain UTF-16 offsets into the original PDF spans.
+function searchIndex(parts,map=false){
+ let text='',positions=[]
+ for(let part of parts){
+ let raw=map?part.data:part,offset=0
+ for(let ch of raw){
+ let folded=ch.normalize('NFKC').toLowerCase()
+ if(!/^[\s\u00ad\u200b\ufeff]+$/u.test(folded)){
+ text+=folded
+ if(map)for(let j=0;j<folded.length;j++)positions.push({node:part,start:offset,end:offset+ch.length})
+ }
+ offset+=ch.length
+ }
+ }
+ return {text,positions}
 }
+function highlightText(el){
+ el.querySelectorAll('.searchMark').forEach(m=>m.remove())
+ if($('search').hidden||!results.length)return
+ let matches=pageMatches.get(el.index)
+ if(!matches)return
+ let nodes=[...el.querySelectorAll('.txt span')].map(n=>n.firstChild).filter(n=>n?.nodeType===3)
+ if(!nodes.length)return
+ let {positions}=searchIndex(nodes,true),box=el.getBoundingClientRect(),frag=document.createDocumentFragment()
+ for(let m of matches){
+ let a=positions[m.start],b=positions[m.end-1]
+ if(!a||!b)continue
+ let range=document.createRange()
+ range.setStart(a.node,a.start);range.setEnd(b.node,b.end)
+ for(let rect of range.getClientRects()){
+ if(!rect.width||!rect.height)continue
+ let mark=document.createElement('div')
+ mark.className='searchMark'+(m.id===hit?' current':'')
+ mark.dataset.hit=m.id
+ position(mark,{x:(rect.left-box.left)/box.width,y:(rect.top-box.top)/box.height,w:rect.width/box.width,h:rect.height/box.height})
+ frag.append(mark)
+ }
+ }
+ el.append(frag)
+ if(pendingMatch===el)showHit(el)
+}
+function showHit(el){
+ let n=el.querySelector('.searchMark.current')
+ if(!n)return
+ pendingMatch=null
+ let b=reader.getBoundingClientRect(),r=n.getBoundingClientRect()
+ if(r.top<b.top+75||r.bottom>b.bottom-74)reader.scrollTop+=r.top-b.top-b.height*.4
+ if(r.left<b.left||r.right>b.right)reader.scrollLeft+=r.left-b.left-b.width*.4
+}
+async function extractContent(page){
+ const stream=page.streamTextContent().getReader(),items=[]
+ try{
+ while(true){
+ let {value,done}=await stream.read()
+ if(done)break
+ items.push(...value.items)
+ }
+ }finally{stream.releaseLock()}
+ return {items}
+}
+const pageMatches=new Map()
 async function findText(){
- clearSearch();let id=queryId,q=$('query').value.toLowerCase().trim()
+ clearSearch()
+ let id=queryId,q=searchIndex([$('query').value]).text
  if(!q)return
  $('hits').textContent='查找中'
- for(let i=0;i<pages.length;i++){
+ let found=[],byPage=new Map()
+ for(let i of readingOrder){
  let p=pages[i],d=origin(p)
- if(!d.txt.has(p.n)){
- let page=await d.view.getPage(p.n),content=await page.getTextContent()
- d.txt.set(p.n,content.items.map(t=>t.str||'').join('').toLowerCase())
+ let rows=d.recognized?.get(p.n+':'+p.r)
+ if(!rows&&!d.txt.has(p.n)){
+ try{
+ let page=await d.view.getPage(p.n),content=await extractContent(page)
+ d.txt.set(p.n,searchIndex(content.items.map(t=>t.str||'')).text)
+ }catch{if(id!==queryId)return;continue}
  }
  if(id!==queryId)return
- if(d.txt.get(p.n).includes(q))results.push(i)
+ let text=rows?searchIndex(rows.map(r=>r.text)).text:d.txt.get(p.n)
+ for(let j=text.indexOf(q);j>=0;j=text.indexOf(q,j+q.length)){
+ let match={page:i,start:j,end:j+q.length,id:found.length}
+ found.push(match)
+ if(!byPage.has(i))byPage.set(i,[])
+ byPage.get(i).push(match)
  }
- for(let el of reader.children)highlightText(el)
- if(results.length)seek(0);else $('hits').textContent='无匹配文字'
+ }
+ await document.fonts.ready
+ if(id!==queryId)return
+ results=found
+ for(let [i,ms] of byPage){pageMatches.set(i,ms);if(reader.children[i]?.done)highlightText(reader.children[i])}
+ if(results.length)seek(0);else $('hits').textContent='0 个匹配'
 }
 function seek(delta){
  if(!results.length)return
- hit=(hit+delta+results.length)%results.length;goto(results[hit]);$('hits').textContent=(hit+1)+' / '+results.length+' 页'
- let n=reader.children[at].querySelector('.match');pendingMatch=n?null:reader.children[at];if(n)reveal(reader,n)
+ hit=(hit+delta+results.length)%results.length
+ let i=results[hit].page
+ $('hits').textContent=(hit+1)+' / '+results.length+' 个'
+ if(at!==i)goto(i)
+ let el=reader.children[i]
+ pendingMatch=el
+ for(let m of reader.querySelectorAll('.searchMark.current'))m.classList.remove('current')
+ for(let m of el.querySelectorAll('[data-hit="'+hit+'"]'))m.classList.add('current')
+ showHit(el)
 }
 actions.prevHit=()=>seek(-1);actions.nextHit=()=>seek(1)
 $('query').oninput=findText;$('query').onkeydown=e=>{if(e.key==='Enter')seek(e.shiftKey?-1:1)}

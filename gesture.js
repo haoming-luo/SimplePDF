@@ -19,16 +19,23 @@ function startPinch(x,y){
  if(!el)return
  let box=el.getBoundingClientRect()
  pinch={x,y,i:el.index,u:(x-box.left)/box.width,v:(y-box.top)/box.height,scale,amount:1}
- reader.style.transformOrigin=(x-reader.getBoundingClientRect().left)+'px '+(y-reader.getBoundingClientRect().top)+'px'
+ pinch.visible=[...reader.querySelectorAll('.sheet>canvas')].map(c=>c.parentNode)
+ for(let page of pinch.visible){
+ let r=page.getBoundingClientRect()
+ page.style.transformOrigin=(x-r.left)+'px '+(y-r.top)+'px'
+ }
+ touchHUD()
 }
 function changePinch(factor){
  if(!pinch)return
- pinch.amount=clamp(pinch.scale*factor,.1,5)/pinch.scale
- reader.style.transform='scale('+pinch.amount+')'
+ pinch.amount=manualZoom(pinch.scale*factor)/pinch.scale
+ $('scale').textContent=Math.round(pinch.scale*pinch.amount*100)+'%'
+ for(let page of pinch.visible)page.style.transform='scale('+pinch.amount+')'
 }
 function endPinch(){
  if(!pinch)return
- let q=pinch;pinch=null;reader.style.transform=''
+ let q=pinch;cancelPinch();q.amount=q.target??q.amount
+ if(q.amount===1){updateState();return}
  if(grid||!pages[q.i])return
  zoom=q.scale*q.amount;at=q.i;layout()
  let rect=reader.children[at].getBoundingClientRect()
@@ -38,14 +45,49 @@ function endPinch(){
 reader.addEventListener('gesturestart',e=>{e.preventDefault();startPinch(e.clientX,e.clientY)})
 reader.addEventListener('gesturechange',e=>{e.preventDefault();changePinch(e.scale)})
 reader.addEventListener('gestureend',e=>{e.preventDefault();endPinch()})
-let pinchTimer
+let pinchTimer,zoomFrame
+function cancelPinch(){
+ clearTimeout(pinchTimer);cancelAnimationFrame(zoomFrame);zoomFrame=0
+ for(let el of pinch?.visible||[])el.style.transform=''
+ pinch=null
+}
+function easeZoom(){
+ zoomFrame=0
+ if(!pinch)return
+ let gap=pinch.target-pinch.amount
+ changePinch(Math.abs(gap)<.001?pinch.target:pinch.amount+gap*.42)
+ if(Math.abs(gap)>=.001)zoomFrame=requestAnimationFrame(easeZoom)
+}
+// The track has a fixed hit area. Always expire emphasis, even if native
+// scrollbar tracking consumes mouseup or the pointer leaves the app.
+let nearTrack,trackTimer
+function clearTrack(){
+ clearTimeout(trackTimer)
+ nearTrack?.classList.remove('nearBar')
+ nearTrack=null
+}
+window.addEventListener('pointermove',e=>{
+ let box=e.target.closest?.('#reader,#rail,#outline,#grid')
+ if(!box)return clearTrack()
+ let r=box.getBoundingClientRect()
+ if(r.right-e.clientX>23&&r.bottom-e.clientY>18)return clearTrack()
+ if(nearTrack!==box){clearTrack();nearTrack=box;box.classList.add('nearBar')}
+ clearTimeout(trackTimer)
+ trackTimer=setTimeout(clearTrack,450)
+},true)
+for(let type of ['pointerup','mouseup','pointercancel','lostpointercapture'])window.addEventListener(type,clearTrack,true)
+window.addEventListener('blur',clearTrack)
+document.documentElement.addEventListener('pointerleave',clearTrack)
 reader.addEventListener('wheel',e=>{
  tracking=0
  if(!e.ctrlKey&&!e.metaKey)return
  e.preventDefault()
  if(!pinch)startPinch(e.clientX,e.clientY)
  if(!pinch)return
- changePinch(pinch.amount*Math.exp(-e.deltaY*.008))
- clearTimeout(pinchTimer);pinchTimer=setTimeout(endPinch,140)
+ let pixels=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?reader.clientHeight:1)
+ let factor=Math.exp(-clamp(pixels*.0016,-.095,.095))
+ pinch.target=manualZoom((pinch.target??pinch.amount)*pinch.scale*factor)/pinch.scale
+ if(!zoomFrame)zoomFrame=requestAnimationFrame(easeZoom)
+ clearTimeout(pinchTimer);pinchTimer=setTimeout(endPinch,175)
 },{passive:false})
 

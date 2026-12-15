@@ -3,7 +3,7 @@
 <body>
 <div id="home">
 <nav><span class="brand"><i data-i="logo"></i>Simple PDF</span><span class="fill"></span><button data-do="help" data-i="help">使用帮助</button></nav>
-<div class="landing">
+<div class="landing"><div class="homeTools">
 <div class="hero">
 <div class="intro"><h1>打开 PDF</h1><p>将一份或多份文件拖到这里</p><button class="accent" id="open" data-do="open" data-i="folder">选择文件 <kbd>⌘ O</kbd></button></div>
 <div id="art"><!--art--></div>
@@ -12,10 +12,11 @@
 <button data-start="grid"><i data-i="grid"></i><b>整理页面</b><small>拖动、旋转与删除</small></button>
 <button data-start="join"><i data-i="join"></i><b>合并 PDF</b><small>逐份选页，按顺序合并</small></button>
 <button data-start="split"><i data-i="split"></i><b>拆分与提取</b><small>按页码或范围导出</small></button>
-<button data-start="sign"><i data-i="sign"></i><b>填写与签名</b><small>添加文字、图片与签名</small></button>
+
 </div>
 </div>
-<footer><i data-i="lock"></i>文件仅在本机处理</footer>
+<section id="recent"><h2>最近浏览</h2><div id="recentList"></div></section></div>
+<footer><i data-i="shieldCheck" aria-hidden="true"></i>文件仅在本机处理</footer>
 </div>
 <div id="work" hidden>
 <header>
@@ -27,34 +28,55 @@
 </header>
 <div id="tabs" hidden></div>
 <div id="body">
-<aside><div id="splitter" title="拖动调整侧栏宽度"></div><div class="sideTop"><button id="outlineSwitch" title="切换缩略图或目录" data-i="list">目录</button><span class="fill"></span><button data-i="join" data-do="join" title="按文件选页合并">合并</button></div><div id="rail"></div><div id="outline" hidden></div></aside>
+<aside><div id="splitter" title="拖动调整侧栏宽度"></div><div class="sideTop"><button id="outlineSwitch" title="切换缩略图或目录" data-i="list">目录</button><span class="fill"></span><button id="editToc" data-do="toc" hidden>编辑</button></div><div id="rail"></div><div id="outline" hidden></div></aside>
 <main><button data-do="focus" id="leave" data-i="focus">退出专注</button>
 <div class="bar" id="reading">
-<button data-do="text" data-i="text">文字</button><button data-do="image" data-i="image">图片</button><button data-do="sign" data-i="sign">签名</button><em></em>
-<button data-do="pen" data-i="pen" title="自由绘制">画笔</button><button data-do="highlight" data-i="marker" title="拖动标记区域">高亮</button><button data-do="color" title="墨水颜色"><span id="dot"></span></button><em></em><button data-do="rotate" data-i="rotate" title="逆时针旋转"></button><button data-do="focus" data-i="focus" title="专注阅读 · Esc 退出"></button>
+<button data-do="text" data-i="text">文字</button><button data-do="image" data-i="image">图片</button><button data-do="sign" data-i="sign" title="签名" aria-haspopup="true">签名</button><em></em>
+<button data-do="pen" data-i="pen" title="自由绘制">画笔</button><button data-do="highlight" data-i="marker" title="拖动标记区域">高亮</button><button data-do="color" title="墨水颜色" aria-label="墨水颜色"><span id="dot"></span></button><em></em><button data-do="rotate" data-i="rotate" title="逆时针旋转"></button><button data-do="focus" data-i="focus" title="专注阅读 · Esc 退出"></button>
 </div>
-<div class="bar" id="arrange" hidden><button data-do="open" data-i="plus">添加文件</button><button data-do="join" data-i="join">合并</button><button data-do="split" data-i="split">拆分</button><em></em><button data-do="all">全选</button><button data-do="retain">保留所选</button><button data-do="relocate" data-i="move">移动</button><button data-do="copy" data-i="copy">复制</button><button data-do="rotate" data-i="rotate">旋转</button><button data-do="remove" data-i="bin">删除</button></div>
-<div id="search" hidden><input id="query" placeholder="在文档中查找"><span id="hits"></span><button data-do="prevHit" data-i="up"></button><button data-do="nextHit" data-i="down"></button><button data-do="closeSearch" data-i="x"></button></div>
+<div class="bar" id="arrange" hidden><button data-do="open" data-i="plus">添加文件</button><button data-do="join" data-i="join">合并</button><button data-do="split" data-i="split">拆分</button><button data-do="folio">页码</button><button data-do="toc">添加目录</button><em></em><button data-do="all">全选</button><button data-do="clearSelection" title="取消选择（Esc）">取消选择</button><button data-do="retain" title="仅保留所选页面，移除其余页面（可撤销）">保留所选</button><button data-do="copy" data-i="copy" title="在所选页面后插入副本">复制</button><button data-do="rotate" data-i="rotate" title="逆时针旋转 90°">旋转</button><button data-do="remove" data-i="bin" title="删除所选页面（可撤销）">删除</button></div>
+<div id="search" hidden><input id="query" aria-label="搜索文档" placeholder="在文档中查找"><span id="hits"></span><button title="上一处（Shift Enter）" data-do="prevHit" data-i="up"></button><button title="下一处（Enter）" data-do="nextHit" data-i="down"></button><button title="关闭搜索（Esc）" data-do="closeSearch" data-i="x"></button></div>
 <div id="reader" tabindex="0"></div>
 <div id="grid" hidden></div>
-<div id="hud"><button id="back" hidden data-i="undo" data-do="back" title="返回阅读位置"></button><button data-do="prev" data-i="up" title="上一页"></button><input id="page" aria-label="当前页"><span id="total"></span><button data-do="next" data-i="down" title="下一页"></button><em></em><button data-do="out" data-i="minus"></button><button data-do="zoom" title="切换适宽与整页" id="scale"></button><button data-do="in" data-i="plus"></button><button data-do="width" data-i="width" title="适合宽度"></button><button data-do="fit" title="适合页面" data-i="fit"></button></div>
-<div id="gridFoot" hidden><span id="status"></span><span class="fill"></span>点选多页 · 空格预览 · 双击阅读<span class="fill"></span><i data-i="grid"></i><input id="density" type="range" min="116" max="300" value="166"></div>
+<div id="hud"><button id="back" hidden data-i="undo" data-do="back" title="返回阅读位置"></button><button data-do="prev" data-i="up" title="上一页"></button><input id="page" aria-label="当前页"><span id="total"></span><button data-do="next" data-i="down" title="下一页"></button><em></em><button title="缩小" data-do="out" data-i="minus"></button><button data-do="zoom" title="切换适宽与整页" id="scale"></button><button title="放大" data-do="in" data-i="plus"></button><button data-do="width" data-i="width" title="适合宽度"></button><button data-do="fit" title="适合页面" data-i="fit"></button></div>
+<div id="gridFoot" hidden><span id="status" aria-live="polite"></span><span class="fill"></span>空白处拖动框选 · 拖动页面排序 · 空格预览<span class="fill"></span><i data-i="grid"></i><input aria-label="缩略图大小" id="density" type="range" min="116" max="300" value="166"></div>
 </main>
 </div>
 </div>
 <div id="palette" hidden></div><div id="context" hidden></div>
 <div id="drop" hidden><div><i data-i="plus"></i><b id="target"></b></div></div>
-<dialog id="exportBox"><h2>导出 PDF</h2><div class="seg" id="formats"><button>单个文件</button><button>每页一份</button><button>固定页数</button><button>分组拆分</button></div>
+<dialog id="numberDialog"><h2>添加页码</h2>
+<div id="numberOptions">
+<div id="numberPosition" role="group" aria-label="页码位置"></div>
+<div class="numberFields">
+<label>从第几页开始<input id="numberFrom" type="number" min="1"></label>
+<label>起始编号<input id="numberFirst" type="number" min="0" max="999999"></label>
+<label>字体<select id="numberFont"><option>Helvetica</option><option>Times</option><option>Courier</option></select></label>
+<label>字号（磅）<input id="numberSize" type="number" min="6" max="48"></label>
+</div></div>
+<p id="numberInfo" aria-live="polite"></p>
+<footer><button id="removeNumber">移除页码</button><span class="fill"></span><button data-close>取消</button><button class="accent" id="applyNumber">应用</button></footer></dialog>
+<dialog id="tocDialog"><h2>编辑目录</h2>
+<div class="tocRow tocHead"><span>页码</span><span>标题</span><span>级别</span></div>
+<div id="tocRows"></div>
+<button id="addEntry" data-i="plus">添加条目</button>
+<p id="tocInfo" aria-live="polite"></p>
+<footer><button data-close>取消</button><button class="accent" id="applyToc">应用</button></footer></dialog>
+<dialog id="exportBox"><h2>导出 PDF</h2><div class="seg" id="formats"><button>单个文件</button><button>拆成多份</button></div>
+<div id="splitMethod" class="line" hidden><select id="method" aria-label="拆分方式"><option>按页数拆分</option><option>自定义分组</option></select><label id="interval">每 <input type="number" min="1" value="1" id="step"> 页一份</label></div>
 <div id="common"><label>页码范围</label><input id="range" placeholder="全部页面，或输入 1, 2, 36-37"><div id="shortcuts"><button data-range="all">全部</button><button data-range="current">当前页</button><button data-range="selected">选中页</button><button data-range="odd">奇数页</button><button data-range="even">偶数页</button></div></div>
-<label id="interval" hidden>每份页数<input type="number" min="1" value="2" id="step"></label>
+
 <div id="groups" hidden><label>分组页码，用分号分隔</label><input id="parts" placeholder="1-3; 4,6; 7-9"></div>
 <label>文件名</label><input id="name"><p id="summary"></p><small>手写签名为图像。重新导出可能使已有数字签名失效。</small><footer><button data-close>取消</button><button class="accent" id="save">导出 PDF</button></footer></dialog>
 <dialog id="combine"><h2>合并 PDF</h2>
-<p>按下方顺序合并。每份文件可填原页码，如 1, 3-5，留空取全部。</p>
-<div id="sources"></div><button data-do="open" data-i="plus">添加文件</button>
+<div id="mergeMode" class="seg" role="group" aria-label="合并方式"><button aria-pressed="true" class="on">顺序合并</button><button aria-pressed="false">交叉合并</button></div>
+<p id="mergeHint">输入原页码（如 1, 3-5），留空取全部。</p>
+<div id="sources"></div><button id="mergeDrop" data-do="open" data-i="plus">拖入 PDF 或点击添加文件</button>
 
-<p id="sample"></p><footer><button data-close>取消</button><button class="accent" id="apply">合并页面</button></footer></dialog>
+<label for="mergeName">文件名</label><input id="mergeName" maxlength="110" placeholder="合并文档">
+<p id="sample" aria-live="polite"></p><footer><button data-close>取消</button><button class="accent" id="apply">合并并导出 PDF</button></footer></dialog>
 <dialog id="writing"><h2>添加文字</h2><textarea id="words" placeholder="输入文字…"></textarea><div class="line"><input type="color" id="color" value="#182439"><select id="font"><option>常规</option><option>粗体</option><option>宋体</option></select><input type="number" id="pt" value="16" min="6" max="180">pt</div><footer><button data-close>取消</button><button class="accent" id="type">确定</button></footer></dialog>
+<div id="signMenu" hidden></div>
 <dialog id="pad"><h2>签名</h2><div id="favorites"></div><div class="line"><button id="importSig" data-i="image">导入图片</button><input id="sigFile" type="file" hidden accept="image/png,image/jpeg,image/webp"><span class="fill"></span><label style="margin:0"><input type="checkbox" id="saveSig"> 保存到本机常用签名</label></div><p id="sigStatus">直接在下方手写，或导入签名图片。</p><div id="signArea"><span>在此签名</span><canvas id="ink" width="1560" height="555"></canvas></div><div class="line"><div id="pens"></div><input type="color" id="inkColor" hidden value="#182439"><button id="inkUndo" data-i="undo" title="撤回一笔"></button><button id="wipe">重写</button><span class="fill"></span><button data-close>取消</button><button id="insert" class="accent">插入签名</button></div></dialog>
 <dialog id="message"><h2></h2><div id="detail"></div><footer><button data-close>取消</button><button class="accent" id="ok">确定</button></footer></dialog>
 <input type="file" id="files" multiple accept=".pdf,application/pdf" hidden><input id="image" type="file" accept="image/*" hidden>

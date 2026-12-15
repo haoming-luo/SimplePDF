@@ -18,13 +18,13 @@ function sequence(d,range){
  return ranges(range,d.items.length).map(n=>({...existing.get(n)||d.items[n-1],id:++uid}))
 }
 function groups(){
- let get=s=>ranges(s,pages.length).map(i=>pages[i-1])
+ let pool=activePages(),get=s=>ranges(s,pool.length).map(i=>pool[i-1])
  
  let k=format
  if(k===3){let parts=$('parts').value.split(/[;；]/);if(parts.some(p=>!p.trim()))throw Error('请填入每组页码');return parts.map(get)}
  let a=get($('range').value)
  if(!k)return [a]
- let n=k===1?1:+$('step').value
+ let n=+$('step').value
  if(!Number.isInteger(n)||n<1)throw Error('请输入正整数')
  let out=[]
  for(let i=0;i<a.length;i+=n)out.push(a.slice(i,i+n))
@@ -37,6 +37,7 @@ actions.rotate=async()=>{
  for(let p of pages){
  if(!selected.has(p.id)){next.push(p);continue}
  let rotated=[]
+
  for(let m of p.marks){
  let img=new Image();img.src=m.src;await img.decode()
  let c=document.createElement('canvas');c.width=img.height;c.height=img.width
@@ -49,8 +50,8 @@ actions.rotate=async()=>{
  }finally{progress()}
 }
 async function build(list){
- let full=docs.length===1&&list.length===docs[0].items.length&&list.every((p,i)=>p.n===i+1)
- let out=full?await PDF.load(await docs[0].pdf.save(),{updateMetadata:false}):await PDF.create(),byDoc=new Map(),copies=new Map()
+ let first=origin(list[0]),full=list.length===first.items.length&&list.every((p,i)=>origin(p)===first&&p.n===i+1)
+ let out=full?await PDF.load(await first.pdf.save(),{updateMetadata:false}):await PDF.create(),byDoc=new Map(),copies=new Map()
  if(!full)list.forEach((p,i)=>{if(!byDoc.has(p.d))byDoc.set(p.d,[]);byDoc.get(p.d).push(i)})
  for(let [d,ids] of byDoc){
  let buckets=[],counts=new Map()
@@ -63,16 +64,19 @@ async function build(list){
  chunk.forEach((q,j)=>copies.set(batch[j],q))
  }
  }
+ const fonts=new Map()
  for(let i=0;i<list.length;i++){
  let p=list[i],q=full?out.getPage(i):out.addPage(copies.get(i)),angle=(q.getRotation().angle+p.r+360)%360
  q.setRotation(PDFLib.degrees(angle))
  let {x,y,width:w,height:h}=q.getCropBox(),W=angle%180?h:w,H=angle%180?w:h
+ if(p.folio)await drawFolio(out,q,p.folio,fonts,angle,x,y,W,H)
  for(let m of p.marks){
  let img=await out.embedPng(m.src),u=m.x*W,v=(1-m.y-m.h)*H
  let [a,b]=({0:[u,v],90:[w-v,u],180:[w-u,h-v],270:[v,h-u]})[angle]
  q.drawImage(img,{x:x+a,y:y+b,width:m.w*W,height:m.h*H,rotate:PDFLib.degrees(angle)})
  }
  }
+ await writeBookmarks(out,list,full)
  return out.save()
 }
 async function output(bytes,name){
@@ -88,9 +92,46 @@ async function output(bytes,name){
  }
  let a=document.createElement('a');a.download=name;a.href=URL.createObjectURL(new Blob([bytes],{type:name.endsWith('.zip')?'application/zip':'application/pdf'}));document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000);return true
 }
+function outputName(value,fallback){
+ return value.trim().replace(/\.(pdf|zip)$/i,'').replace(/[\\/:*?"<>|]/g,'_').trim()||fallback
+}
+function markExported(list){
+ if(!native)return
+ if(list.length!==pages.length||!list.every((p,i)=>p===pages[i])){
+ if(grid||list.length!==readingOrder.length||!list.every((p,i)=>p===pages[readingOrder[i]]))return
+ let key=origin(current()).key,prior=expectedPages(),remaining=list.map(p=>({...p,key}))
+ let updated=[],last=-1
+ for(let old of prior){
+ let k=old.key??origin(old).key
+ if(k===key){if(remaining.length)updated.push(remaining.shift());last=updated.length}
+ else updated.push({...old,key:k})
+ }
+ updated.splice(last<0?updated.length:last,0,...remaining)
+ savedPages=updated;syncDirty()
+ $('doc').lastChild.textContent=list.length+' 页'+(changed?' · 已修改':'')
+ return
+ }
+ savedPages=pages.map(p=>({...p,key:origin(p).key}));markDirty(false)
+ $('doc').lastChild.textContent=pages.length+' 页'
+}
+actions.saveAs=async()=>{
+ if(!pages.length||!$('busy').hidden)return
+ const list=activePages()
+ const base=grid&&docs.length>1?'合并文档':origin(list[0]).name.replace(/\.pdf$/i,'')+'_副本'
+ const name=outputName(base,'文档副本')+'.pdf'
+ try{
+ progress('正在准备副本…')
+ await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))
+ const bytes=await build(list)
+ if(await output(bytes,name)){
+ markExported(list)
+ warn(native?'已另存为 PDF':'已导出 PDF 副本')
+ }
+ }catch(e){warn('另存失败：'+e.message)}finally{progress()}
+}
 $('save').onclick=async()=>{
  try{
- let g=groups(),name=$('name').value.trim().replace(/\.(pdf|zip)$/i,'').replace(/[\\/:*?"<>|]/g,'_')||'Simple PDF'
+ let g=groups(),name=outputName($('name').value,'Simple PDF')
  $('exportBox').close();progress('正在生成 PDF…');await new Promise(r=>setTimeout(r,40))
  let data,ext='.pdf'
  if(g.length===1)data=await build(g[0])
@@ -98,6 +139,7 @@ $('save').onclick=async()=>{
  for(let i=0;i<g.length;i++){progress('正在拆分 '+(i+1)+' / '+g.length);zip.file(name+'_'+String(i+1).padStart(3,'0')+'.pdf',await build(g[i]))}
  data=await zip.generateAsync({type:'uint8array'})}
  progress('正在保存…')
- if(await output(data,name+ext)){warn('已导出 '+g.length+' 份 PDF');if(native&&g.length===1&&g[0].length===pages.length&&g[0].every((p,i)=>p===pages[i])){savedPages=pages;markDirty(false);$('doc').lastChild.textContent=pages.length+' 页'}}
+ if(await output(data,name+ext)){warn('已导出 '+g.length+' 份 PDF');if(g.length===1)markExported(g[0])}
+ else $('exportBox').showModal()
  }catch(e){warn('导出失败 '+e.message);console.error(e)}finally{progress()}
 }
