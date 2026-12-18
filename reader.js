@@ -1,5 +1,20 @@
 let pendingMatch=null,hudTimer,paintTimer,queue=[],workers=0,tracking=0,revision=0,queryId=0,results=[],hit=0
 const thumbs=new Map()
+const thumbKey=p=>[origin(p).key,p.n,p.r].join('-')
+function storeThumb(key,url){
+ if(thumbs.has(key)){URL.revokeObjectURL(thumbs.get(key));thumbs.delete(key)}
+ thumbs.set(key,url)
+ if(thumbs.size>200){
+  const oldest=thumbs.keys().next().value
+  URL.revokeObjectURL(thumbs.get(oldest));thumbs.delete(oldest)
+ }
+}
+function quickPage(el){
+ if(!el||el.firstChild)return
+ const src=rail.children[el.index]?.querySelector('.thumb img')?.src||thumbs.get(thumbKey(el.item))
+ if(!src)return
+ const preview=new Image();preview.className='quickPreview';preview.src=src;el.prepend(preview)
+}
 let readingOrder=[],localPage=new Map()
 function activeIndices(){
  return grid?pages.map((_,i)=>i):readingOrder
@@ -106,8 +121,9 @@ function goto(i,keep=false){
  }
  reader.scrollTop=reader.children[at].offsetTop-20
  const targetPage=reader.children[at]
+ quickPage(targetPage)
+ backgroundAfter=0;fastScroll=false;clearTimeout(settleTimer)
  if(!targetPage.done&&!targetPage.loading){
-  fastScroll=false;clearTimeout(settleTimer)
   for(let el of painting)if(el!==targetPage&&Math.abs(el.index-at)>1&&el.job){el.retry=true;el.job.cancel()}
   enqueue(targetPage,false)
  }
@@ -212,8 +228,25 @@ function populate(box){
  el.title=origin(p).name+' · 第 '+p.n+' 页'
  el.innerHTML='<div class="frame"><div class="thumb"></div></div><div class="cap">'+(box===rail?p.n:i+1)+(box===board&&docs.length>1?'<span>'+badge(p)+'</span>':'')+(p.marks.length?' ✎':'')+'</div>'
  let thumb=el.querySelector('.thumb');thumb.style.aspectRatio=w+'/'+h
+ thumb.parentNode.style.aspectRatio=Math.max(.78,w/h)
+ const cached=thumbs.get(thumbKey(p))
+ if(cached){paintThumb(el,cached);el.done=true}
  if(w/h<.78)thumb.style.height='100%';else thumb.style.width='100%'
  if(box===rail){
+ el.onpointerenter=()=>{
+  clearTimeout(hoverPageTimer)
+  hoverPageTimer=setTimeout(()=>{
+   if(grid||fastScroll||!el.isConnected||!localPage.has(i))return
+   const target=reader.children[i]
+   if(!target||target.done||target.loading||target.visible)return
+   if(warmPage&&warmPage!==target&&!warmPage.inView){
+    warmPage.visible=false;warmPage.job?.cancel()
+    if(!warmPage.loading){warmPage.replaceChildren();warmPage.done=false}
+   }
+   warmPage=target;enqueue(target,false)
+  },65)
+ }
+ el.onpointerleave=()=>clearTimeout(hoverPageTimer)
  el.onclick=e=>{el.focus({preventScroll:true});pick(i,e)}
  el.oncontextmenu=e=>e.preventDefault()
  el.ondragstart=e=>e.preventDefault()
@@ -231,9 +264,10 @@ function paintThumb(el,src){
  for(let m of el.item.marks){let b=new Image();b.src=m.src;position(b,m);a.append(b)}
 }
 const painting=new Set()
-let backgroundAfter=0,backgroundTimer
+let backgroundAfter=0,backgroundTimer,hoverPageTimer,warmPage
 function cancelPaint(){
- for(let el of painting)if(!el.classList.contains('tile'))el.job?.cancel()
+ clearTimeout(hoverPageTimer);warmPage=null
+ for(let el of painting)if(!el.isConnected||!el.classList.contains('tile')||el.parentNode!==(grid?board:rail))el.job?.cancel()
 }
 function enqueue(el,small){
  el.visible=true
@@ -245,9 +279,9 @@ function enqueue(el,small){
 function pump(){
  if(fastScroll&&!grid)return
  if(!grid&&reader.children[at]?.loading&&!reader.children[at].done)return
- const priority=(el,small)=>Math.abs(el.index-at)*2+Number(small)
+ const priority=(el,small)=>el===warmPage&&el.index!==at?1.5:Math.abs(el.index-at)*2+Number(small)
  queue.sort(([a,sa],[b,sb])=>priority(a,sa)-priority(b,sb))
- while(workers<2&&queue.length){
+ while(workers<(grid?4:2)&&queue.length){
  let [el,small]=queue.shift()
  if(!el.isConnected||el.loading||!el.visible||el.done)continue
  if(!grid&&el.index!==at&&performance.now()<backgroundAfter){
@@ -267,19 +301,33 @@ const tiles=new IntersectionObserver(entries=>{for(let e of entries){if(e.isInte
 const watch=new IntersectionObserver(entries=>{
  for(let e of entries){
  let el=e.target
+ el.inView=e.isIntersecting
  if(e.isIntersecting){
- if(!el.done&&!el.firstChild&&el.isConnected){
- let src=rail.children[el.index]?.querySelector('.thumb img')?.src
- if(src){let preview=new Image();preview.className='quickPreview';preview.src=src;el.prepend(preview)}
- }
+ if(!el.done&&el.isConnected)quickPage(el)
  enqueue(el,false)
  }
  else{el.visible=false;if(window.getSelection()?.containsNode(el,true))continue;if(el.job){el.retry=true;el.job.cancel()}if(el.done||el.firstChild&&!el.loading){el.replaceChildren();el.done=false}}
  }
 },{root:reader,rootMargin:'420px'})
 async function paintPage(el,small){
- let p=el.item,key=[origin(p).key,p.n,p.r,small?(grid?'g':'s'):'b'].join('-'),doc=origin(p)
+ let p=el.item,key=thumbKey(p),doc=origin(p)
  if(small&&thumbs.has(key)){paintThumb(el,thumbs.get(key));el.done=true;return}
+ if(small&&doc.source.previewID&&!p.r){
+  const jpg=await window.webkit.messageHandlers.thumbnail.postMessage({id:doc.source.previewID,page:p.n}).catch(()=>null)
+  if(!el.isConnected)return
+  if(jpg){
+   const url='data:image/jpeg;base64,'+jpg
+   storeThumb(key,url);paintThumb(el,url);el.done=true
+   if(!doc.source.sizes[p.n]){
+    const pg=await doc.view.getPage(p.n)
+    if(!el.isConnected)return
+    const size=pageSize(pg),first=doc.source.sizes[1]
+    doc.source.sizes[p.n]=size
+    if(size.w!==first.w||size.h!==first.h)updatePageGeometry(doc,p.n)
+   }
+   return
+  }
+ }
  let pg=await doc.view.getPage(p.n)
  if(!el.isConnected||!el.visible){el.retry=true;return}
  if(!doc.source.sizes[p.n]){
@@ -287,7 +335,7 @@ async function paintPage(el,small){
   doc.source.sizes[p.n]=size
   if(size.w!==first.w||size.h!==first.h)updatePageGeometry(doc,p.n)
  }
- let {w,h}=dims(p),s=small?(grid?520:320)/Math.max(w,h):Math.min(scale*Math.max(2.2,devicePixelRatio*1.15),5200/Math.max(w,h),Math.sqrt(16000000/(w*h)))
+ let {w,h}=dims(p),s=small?440/Math.max(w,h):Math.min(scale*Math.max(2.2,devicePixelRatio*1.15),5200/Math.max(w,h),Math.sqrt(16000000/(w*h)))
  let rotation=(pg.rotate+p.r+360)%360,v=pg.getViewport({scale:s,rotation}),c=document.createElement('canvas')
  c.width=Math.ceil(v.width);c.height=Math.ceil(v.height)
  const full=small&&!grid&&reader.children[el.index]?.done&&reader.children[el.index].querySelector(':scope > canvas')
@@ -298,7 +346,7 @@ async function paintPage(el,small){
  }
  if(!el.isConnected||!el.visible){el.retry=true;return}
  if(small){
- let blob=await new Promise(resolve=>c.toBlob(resolve,'image/jpeg',.96));if(!blob||!el.isConnected)return;let url=URL.createObjectURL(blob);thumbs.set(key,url);if(thumbs.size>200){let first=thumbs.keys().next().value;URL.revokeObjectURL(thumbs.get(first));thumbs.delete(first)}
+ let blob=await new Promise(resolve=>c.toBlob(resolve,'image/jpeg',.94));if(!blob||!el.isConnected)return;let url=URL.createObjectURL(blob);storeThumb(key,url)
  paintThumb(el,url);c.width=0
  }else{
  el.querySelector(":scope > canvas,:scope > .quickPreview")?.remove();el.prepend(c);paintMarks(el)
@@ -319,10 +367,11 @@ async function paintPage(el,small){
  if(!small&&el.index===at&&side&&!showOutline&&el.visible&&el.isConnected){
   let tile=rail.children[el.index]
   if(tile&&!tile.done&&!tile.loading){
-   const mini=document.createElement('canvas'),factor=320/Math.max(c.width,c.height)
+   const mini=document.createElement('canvas'),factor=440/Math.max(c.width,c.height)
    mini.width=Math.ceil(c.width*factor);mini.height=Math.ceil(c.height*factor)
    mini.getContext('2d').drawImage(c,0,0,mini.width,mini.height)
-   paintThumb(tile,mini.toDataURL('image/jpeg',.94));tile.done=true
+   const src=mini.toDataURL('image/jpeg',.94)
+   storeThumb(key,src);paintThumb(tile,src);tile.done=true
   }
  }
  if(!small||grid)pg.cleanup()
@@ -334,6 +383,7 @@ function updatePageGeometry(doc,n){
   let {w,h}=dims(p),sheet=reader.children[i],thumb=root.children[i]?.querySelector('.thumb')
   if(thumb){
    thumb.style.aspectRatio=w+'/'+h
+   thumb.parentNode.style.aspectRatio=Math.max(.78,w/h)
    thumb.style.height=w/h<.78?'100%':''
    thumb.style.width=w/h<.78?'':'100%'
   }

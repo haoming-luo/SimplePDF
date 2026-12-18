@@ -74,6 +74,33 @@ final class App: NSObject, NSToolbarDelegate, NSToolbarItemValidation, NSApplica
  var dirty=false, ready=false, saving=false, importing=false, closing=false
  var pending=[URL]()
  var candidates=[URL]()
+ let thumbnailQueue=DispatchQueue(label:"Yeflo.thumbnails",qos:.userInitiated,attributes:.concurrent)
+ var previews=[String:Data]()
+ func thumbnail(_ input:[String:Any],reply:@escaping (Any?,String?)->Void){
+  guard let id=input["id"] as? String,let bytes=previews[id],
+        let index=input["page"] as? Int,index>0 else{reply(nil,nil);return}
+  thumbnailQueue.async{
+   let result:String?=autoreleasepool{
+    guard let provider=CGDataProvider(data:bytes as CFData),let doc=CGPDFDocument(provider),
+          index<=doc.numberOfPages,let page=doc.page(at:index) else{return nil}
+    let bounds=page.getBoxRect(.cropBox)
+    let factor=440/max(bounds.width,bounds.height)
+    guard factor.isFinite,factor>0 else{return nil}
+    let rotate=page.rotationAngle%180 != 0
+    guard bounds.width.isFinite,bounds.height.isFinite,bounds.width>0,bounds.height>0 else{return nil}
+    let w=Int(ceil((rotate ? bounds.height:bounds.width)*factor))
+    let h=Int(ceil((rotate ? bounds.width:bounds.height)*factor))
+    guard w>0,h>0,let ctx=CGContext(data:nil,width:w,height:h,bitsPerComponent:8,bytesPerRow:0,space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.noneSkipLast.rawValue) else{return nil}
+    let dst=CGRect(x:0,y:0,width:w,height:h)
+    ctx.setFillColor(gray:1,alpha:1);ctx.fill(dst)
+    ctx.concatenate(page.getDrawingTransform(.cropBox,rect:dst,rotate:0,preserveAspectRatio:true))
+    ctx.drawPDFPage(page)
+    guard let image=ctx.makeImage() else{return nil}
+    return NSBitmapImageRep(cgImage:image).representation(using:.jpeg,properties:[.compressionFactor:0.92])?.base64EncodedString()
+   }
+   DispatchQueue.main.async{reply(result,nil)}
+  }
+ }
  let recentKey="SimplePDF.recent.v1"
  var recent:[String] {
   get{UserDefaults.standard.stringArray(forKey:recentKey) ?? []}
@@ -212,8 +239,8 @@ final class App: NSObject, NSToolbarDelegate, NSToolbarItemValidation, NSApplica
  let testing=false,checking=false
  #endif
  func application(_ application:NSApplication,open urls:[URL]){
-  win?.makeKeyAndOrderFront(nil)
   pending.append(contentsOf:urls.filter{$0.pathExtension.lowercased()=="pdf"})
+  if ready && win.isVisible {win.makeKeyAndOrderFront(nil)}
   receiveFiles()
  }
  func receiveFiles(){
@@ -221,19 +248,34 @@ final class App: NSObject, NSToolbarDelegate, NSToolbarItemValidation, NSApplica
   let urls=pending;candidates=urls
   pending=[];importing=true
   Task { @MainActor in
-   defer {importing=false; receiveFiles()}
+   defer {
+    importing=false
+    if !win.isVisible {win.makeKeyAndOrderFront(nil)}
+    receiveFiles()
+   }
    do{
     _=try await web.callAsyncJavaScript("if(document.querySelector('dialog[open]:not(#combine)')||!document.querySelector('#busy').hidden)throw Error('请完成当前操作后再打开文件');window.ownedImport=true;window.incoming=[];progress('打开 PDF…')",arguments:[:],in:nil,contentWorld:.page)
     for url in urls{
-     let bytes=try Data(contentsOf:url,options:.mappedIfSafe)
+     let bytes=try Data(contentsOf:url)
+     let id=UUID().uuidString
+     if bytes.count<=100_000_000{
+      while previews.values.reduce(0,{$0+$1.count})+bytes.count>160_000_000,let key=previews.keys.first{previews.removeValue(forKey:key)}
+      previews[id]=bytes
+     }
      _=try await web.evaluateJavaScript("window.chunks=[];true")
      for base in stride(from:0,to:bytes.count,by:786432){
       let str=bytes[base..<min(base+786432,bytes.count)].base64EncodedString()
       _=try await web.callAsyncJavaScript("if(Uint8Array.fromBase64)chunks.push(Uint8Array.fromBase64(data));else{let s=atob(data),b=new Uint8Array(s.length);for(let i=0;i<s.length;i++)b[i]=s.charCodeAt(i);chunks.push(b)}",arguments:["data":str],in:nil,contentWorld:.page)
      }
-     _=try await web.callAsyncJavaScript("incoming.push(new File(chunks,name,{type:'application/pdf'}));window.chunks=[]",arguments:["name":url.lastPathComponent],in:nil,contentWorld:.page)
+     _=try await web.callAsyncJavaScript("incoming.push(Object.assign(new File(chunks,name,{type:'application/pdf'}),{previewID:id}));window.chunks=[]",arguments:["name":url.lastPathComponent,"id":id],in:nil,contentWorld:.page)
     }
-    _=try await web.callAsyncJavaScript("progress();await addFiles(window.incoming);window.incoming=[];window.ownedImport=false",arguments:[:],in:nil,contentWorld:.page)
+    _=try await web.callAsyncJavaScript("""
+     progress();await addFiles(window.incoming);window.incoming=[];window.ownedImport=false
+     if(!grid&&pages.length&&!reader.children[at]?.querySelector('canvas')){
+      const until=performance.now()+500
+      while(!reader.children[at]?.querySelector('canvas')&&performance.now()<until)await new Promise(r=>setTimeout(r,12))
+     }
+    """,arguments:[:],in:nil,contentWorld:.page)
    }catch{
     _=try? await web.evaluateJavaScript("window.chunks=[];window.incoming=[];if(window.ownedImport)progress();window.ownedImport=false")
     #if DEBUG
@@ -248,7 +290,22 @@ final class App: NSObject, NSToolbarDelegate, NSToolbarItemValidation, NSApplica
   decisionHandler(action.request.url?.standardizedFileURL == allowed ? .allow:.cancel)
  }
  func webView(_ view:WKWebView,didFinish navigation:WKNavigation!){
-  ready=true;receiveFiles()
+  ready=true
+  #if DEBUG
+  if checking,let path=ProcessInfo.processInfo.environment["YEFLO_COLD"]{
+   guard !win.isVisible else{exit(11)}
+   pending=[URL(fileURLWithPath:path)]
+   view.evaluateJavaScript("rememberFile=()=>{};true")
+   receiveFiles()
+   Task { @MainActor in
+    while !win.isVisible {try? await Task.sleep(nanoseconds:20000000)}
+    let ok=try? await view.evaluateJavaScript("$('home').hidden && !!reader.querySelector('.sheet canvas')")
+    print("Direct file launch",ok as Any);exit(ok as? Bool==true ? 0:12)
+   }
+   return
+  }
+  #endif
+  if pending.isEmpty{win.makeKeyAndOrderFront(nil)}else{receiveFiles()}
   if testing {
    let file=URL(fileURLWithPath:FileManager.default.currentDirectoryPath).appendingPathComponent("qa/long.pdf")
    pending=[file];receiveFiles()
@@ -287,9 +344,23 @@ final class App: NSObject, NSToolbarDelegate, NSToolbarItemValidation, NSApplica
      bench.ready=performance.now()-benchStart
      await wait(()=>rail.querySelector('.thumb img'))
      bench.thumb=performance.now()-benchStart
-     let tick=performance.now();goto(48,true)
-     await wait(()=>reader.children[48]?.done)
+     let target=rail.children[12]
+     target.scrollIntoView({block:'center'})
+     await wait(()=>target.querySelector('img'))
+     target.dispatchEvent(new PointerEvent('pointerenter'))
+     await new Promise(resolve=>setTimeout(resolve,120))
+     let tick=performance.now();target.click()
+     bench.instant=!!reader.children[12].querySelector('canvas,.quickPreview')
+     await wait(()=>reader.children[12]?.done)
      bench.jump=performance.now()-tick
+     bench.pitch=rail.children[1].offsetTop-rail.children[0].offsetTop
+     tick=performance.now();actions.grid()
+     await wait(()=>board.querySelectorAll('.thumb img').length>=6)
+     bench.grid6=performance.now()-tick
+     await wait(()=>board.querySelectorAll('.thumb img').length>=15)
+     bench.grid15=performance.now()-tick
+     await Promise.all(Array.from(board.querySelectorAll('.thumb img')).slice(0,15).map(i=>i.decode()))
+     bench.decoded=performance.now()-tick
      return JSON.stringify(bench)
     """,arguments:[:],in:nil,in:.page){res in print(res);exit(0)}
    }
@@ -606,7 +677,7 @@ final class App: NSObject, NSToolbarDelegate, NSToolbarItemValidation, NSApplica
   let menu=NSMenu()
   NSApp.mainMenu=menu
   for (name,items) in [
-   ("Yeflo",[("关于 Yeflo","orderFrontStandardAboutPanel:",""),("隐藏 Yeflo","hide:","h"),("退出 Yeflo","terminate:","q")]),
+   ("Yeflo",[("关于 Yeflo","orderFrontStandardAboutPanel:",""),("检查更新…","checkUpdate",""),("隐藏 Yeflo","hide:","h"),("退出 Yeflo","terminate:","q")]),
    ("文件",[("打开或追加 PDF…","open","o"),("合并文件…","join",""),("另存为…","saveAs","s"),("导出…","split","s"),("打印…","print","p"),("关闭全部 PDF","home",""),("关闭当前标签","closeTab","w")]),
    ("编辑",[("撤销","undo","z"),("重做","redo","z"),("剪切","cut:","x"),("复制","copy:","c"),("粘贴","paste:","v"),("全选","all","a"),("查找","find","f")]),
    ("显示",[("阅读","read","1"),("整理页面","grid","2"),("显示或隐藏缩略图","side","3"),("放大","in","="),("缩小","out","-"),("适合页面","fit","0"),("专注阅读","focus","")]),
@@ -622,7 +693,7 @@ final class App: NSObject, NSToolbarDelegate, NSToolbarItemValidation, NSApplica
    }
   }
   let config=WKWebViewConfiguration()
-  for channel in ["closeWindow","recent","disk","state","open","toolbar","recognize","tableCopy"]{config.userContentController.addScriptMessageHandler(self,contentWorld:.page,name:channel)}
+  for channel in ["closeWindow","recent","disk","state","open","toolbar","recognize","tableCopy","thumbnail","checkUpdate"]{config.userContentController.addScriptMessageHandler(self,contentWorld:.page,name:channel)}
   let area=NSScreen.main!.visibleFrame
   win=NSWindow(contentRect:NSMakeRect(0,0,min(1240,area.width-50),min(850,area.height-58)),styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
   win.title="Yeflo";win.titlebarSeparatorStyle = .none
@@ -678,7 +749,7 @@ final class App: NSObject, NSToolbarDelegate, NSToolbarItemValidation, NSApplica
   }
   let url=Bundle.main.url(forResource:"Yeflo",withExtension:"html")!
   web.loadFileURL(url,allowingReadAccessTo:url.deletingLastPathComponent())
-  win.delegate=self;win.center();win.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)
+  win.delegate=self;win.center();NSApp.activate(ignoringOtherApps:true)
   if checking || testing{DispatchQueue.main.asyncAfter(deadline:.now()+25){exit(4)}}
  }
  var normalFrame:NSRect?
@@ -694,8 +765,38 @@ final class App: NSObject, NSToolbarDelegate, NSToolbarItemValidation, NSApplica
    win.setFrame(area,display:true)
   }
  }
+ var checkingUpdate=false
+ func checkUpdate(){
+  guard !checkingUpdate else{return}
+  checkingUpdate=true
+  Task { @MainActor in
+   defer {checkingUpdate=false}
+   let current=Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "0"
+   let alert=NSAlert()
+   let releases=URL(string:"https://github.com/haoming-luo/Yeflo/releases/latest")!
+   var offer=false
+   do{
+    var request=URLRequest(url:URL(string:"https://api.github.com/repos/haoming-luo/Yeflo/releases/latest")!,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:12)
+    request.setValue("Yeflo/"+current,forHTTPHeaderField:"User-Agent")
+    let (data,response)=try await URLSession.shared.data(for:request)
+    guard (response as? HTTPURLResponse)?.statusCode==200,
+          let release=try JSONSerialization.jsonObject(with:data) as? [String:Any],
+          let tag=release["tag_name"] as? String,tag.range(of:"^v[0-9]+[.][0-9]+[.][0-9]+$",options:.regularExpression) != nil else{throw URLError(.badServerResponse)}
+    offer=String(tag.dropFirst()).compare(current,options:.numeric) == .orderedDescending
+    alert.messageText=offer ? "有新版本 Yeflo "+tag : "没有可用更新"
+    alert.informativeText="当前版本 "+current+" · 最新发布 "+tag
+   }catch{
+    offer=true;alert.messageText="暂时无法检查更新"
+    alert.informativeText="当前版本 "+current+"。可以稍后重试，或前往 GitHub 查看。"
+   }
+   if offer{alert.addButton(withTitle:"前往 GitHub");alert.addButton(withTitle:"取消")}
+   else{alert.addButton(withTitle:"好")}
+   if alert.runModal() == .alertFirstButtonReturn && offer{NSWorkspace.shared.open(releases)}
+  }
+ }
  @objc func command(_ sender:NSMenuItem){
   guard let k=sender.representedObject as? String else{return}
+  if k=="checkUpdate"{checkUpdate();return}
   if k=="copy:" {
    if win.firstResponder is NSTextView {NSApp.sendAction(#selector(NSText.copy(_:)),to:nil,from:sender);return}
    web.evaluateJavaScript("!!(liveTables.selection()&&!document.querySelector('dialog[open]')&&!document.activeElement.closest('input,textarea,[contenteditable]')&&liveTables.copy())"){value,_ in
@@ -721,6 +822,11 @@ final class App: NSObject, NSToolbarDelegate, NSToolbarItemValidation, NSApplica
  }
  func userContentController(_ controller:WKUserContentController,didReceive message:WKScriptMessage,replyHandler:@escaping (Any?,String?)->Void){
   guard message.frameInfo.isMainFrame else {replyHandler(nil,"无效请求");return}
+  if message.name=="checkUpdate"{checkUpdate();replyHandler(true,nil);return}
+  if message.name=="thumbnail",let input=message.body as? [String:Any] {
+   if input["clear"] as? Bool==true{previews.removeAll();replyHandler(true,nil);return}
+   thumbnail(input,reply:replyHandler);return
+  }
   if message.name=="tableCopy" {
    guard let input=message.body as? [String:String],let html=input["html"],let plain=input["plain"],
          html.utf8.count<16000000 else{replyHandler(nil,"表格过大，请分段复制");return}
@@ -805,7 +911,7 @@ final class App: NSObject, NSToolbarDelegate, NSToolbarItemValidation, NSApplica
  }
  func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication)->Bool {false}
  func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool)->Bool{
-  if !flag{win.makeKeyAndOrderFront(nil)}
+  if !flag && ready && !importing && pending.isEmpty{win.makeKeyAndOrderFront(nil)}
   return true
  }
  func windowDidResignKey(_ notification:Notification){fileLabel.hideTip()}

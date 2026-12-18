@@ -1,6 +1,26 @@
 // Desktop builds reopen the original file. The standalone browser keeps session references only.
 const recentBridge=window.webkit?.messageHandlers?.recent||window.recentFiles
 let sessionFiles=[]
+if(window.yefloLaunch){
+ document.documentElement.classList.add('openingPDF')
+ window.addEventListener('DOMContentLoaded',async()=>{
+  try{
+   const input=await window.yefloLaunch()
+   if(input.length)await addFiles(input.map(f=>new File([f.bytes],f.name,{type:'application/pdf'})))
+  }catch{warn('未能读取文件，请重新打开')}
+  finally{document.documentElement.classList.remove('openingPDF')}
+ })
+}
+$('checkUpdate').onclick=async e=>{
+ const button=e.currentTarget
+ button.disabled=true;button.textContent='检查中…'
+ try{
+  if(native)await window.webkit.messageHandlers.checkUpdate.postMessage(true)
+  else if(window.yefloUpdate)await window.yefloUpdate()
+  else window.open('https://github.com/haoming-luo/Yeflo/releases/latest','_blank','noopener,noreferrer')
+ }catch{warn('暂时无法连接 GitHub，请稍后重试')}
+ finally{button.disabled=false;button.textContent='检查更新'}
+}
 window.addEventListener('recent-open',e=>addFiles([e.detail]))
 function renderRecent(rows){
  const list=$('recentList')

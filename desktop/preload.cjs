@@ -1,5 +1,11 @@
 const {contextBridge,webUtils,ipcRenderer}=require('electron')
 let paths=[]
+if(process.argv.includes('--yeflo-open'))contextBridge.exposeInMainWorld('yefloLaunch',async()=>{
+ const files=await ipcRenderer.invoke('launch')
+ paths=files.map(f=>({path:f.path,name:f.name,size:f.bytes.length}))
+ return files.map(({name,bytes})=>({name,bytes}))
+})
+contextBridge.exposeInMainWorld('yefloUpdate',()=>ipcRenderer.invoke('check-update'))
 function track(files){
  paths=Array.from(files||[],file=>({name:file.name,size:file.size,path:webUtils.getPathForFile(file)}))
 }
