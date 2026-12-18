@@ -422,6 +422,35 @@ final class App: NSObject, NSToolbarDelegate, NSToolbarItemValidation, NSApplica
    }
    return
   }
+  if checking && CommandLine.arguments.contains("--table-test"){
+   let scan=CommandLine.arguments.contains("--scan-table")
+   let path=scan ? "qa/table-scan.pdf":"qa/word-test.pdf"
+   pending=[URL(fileURLWithPath:FileManager.default.currentDirectoryPath).appendingPathComponent(path)]
+   receiveFiles()
+   view.callAsyncJavaScript("""
+    for(let i=0;i<150&&(!reader.firstChild?.done||scan&&!reader.querySelector('.ocrLine'));i++)await new Promise(r=>setTimeout(r,100))
+    if(idx)goto(idx)
+    for(let i=0;i<40&&!reader.children[idx]?.done;i++)await new Promise(r=>setTimeout(r,100))
+    let sheet=reader.children[idx],t=liveTables.analyze(sheet).tables[0]
+    if(!t)throw Error("No table")
+    liveTables.select({sheet,t})
+    if(!scan&&!viaMenu&&!await liveTables.copy())throw Error("Copy failed")
+    return JSON.stringify(tableTransfer.slice(t).map(r=>r.map(c=>c?.text)))
+   """,arguments:["idx":CommandLine.arguments.contains("--merged") ? 1:0,"scan":scan,"viaMenu":CommandLine.arguments.contains("--via-menu")],in:nil,in:.page){result in
+    print(result);if case .failure=result{exit(5)}
+    if CommandLine.arguments.contains("--via-menu"){
+     let previous=NSPasteboard.general.changeCount
+     let item=NSApp.mainMenu!.items.flatMap{$0.submenu?.items ?? []}.first{($0.representedObject as? String)=="copy:"}!
+     self.command(item)
+     DispatchQueue.main.asyncAfter(deadline:.now()+0.5){
+      guard NSPasteboard.general.changeCount != previous,
+            NSPasteboard.general.string(forType:.html)?.contains("0.00321")==true else{exit(6)}
+      print("Native menu copy passed");exit(0)
+     }
+    }else{exit(0)}
+   }
+   return
+  }
   if checking && CommandLine.arguments.contains("--column-test"){
    view.callAsyncJavaScript("""
     let pdf=await PDFLib.PDFDocument.create(),pg=pdf.addPage([600,760])
@@ -542,14 +571,14 @@ final class App: NSObject, NSToolbarDelegate, NSToolbarItemValidation, NSApplica
    let sub=NSMenu(title:name)
    menu.addItem(withTitle:name,action:nil,keyEquivalent:"").submenu=sub
    for (title,key,shortcut) in items {
-    let custom = !key.hasSuffix(":")
+    let custom = !key.hasSuffix(":") || key=="copy:"
     let entry=sub.addItem(withTitle:title,action:custom ? #selector(command(_:)):Selector(key),keyEquivalent:shortcut)
     if (name=="标记" && !shortcut.isEmpty) || key=="saveAs" || key=="redo"{entry.keyEquivalentModifierMask=[.command,.shift]}
     if custom {entry.target=self;entry.representedObject=key}
    }
   }
   let config=WKWebViewConfiguration()
-  for channel in ["closeWindow","recent","disk","state","open","toolbar","recognize"]{config.userContentController.addScriptMessageHandler(self,contentWorld:.page,name:channel)}
+  for channel in ["closeWindow","recent","disk","state","open","toolbar","recognize","tableCopy"]{config.userContentController.addScriptMessageHandler(self,contentWorld:.page,name:channel)}
   let area=NSScreen.main!.visibleFrame
   win=NSWindow(contentRect:NSMakeRect(0,0,min(1240,area.width-50),min(850,area.height-58)),styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
   win.title="Yeflo";win.titlebarSeparatorStyle = .none
@@ -624,6 +653,13 @@ final class App: NSObject, NSToolbarDelegate, NSToolbarItemValidation, NSApplica
  }
  @objc func command(_ sender:NSMenuItem){
   guard let k=sender.representedObject as? String else{return}
+  if k=="copy:" {
+   if win.firstResponder is NSTextView {NSApp.sendAction(#selector(NSText.copy(_:)),to:nil,from:sender);return}
+   web.evaluateJavaScript("!!(liveTables.selection()&&!document.querySelector('dialog[open]')&&!document.activeElement.closest('input,textarea,[contenteditable]')&&liveTables.copy())"){value,_ in
+    if value as? Bool != true {NSApp.sendAction(#selector(NSText.copy(_:)),to:nil,from:sender)}
+   }
+   return
+  }
   if k=="closeTab"{closeTab();return}
   if k=="open"{win.makeKeyAndOrderFront(nil)}
   if k=="join" && fileLabel.stringValue.isEmpty {win.makeKeyAndOrderFront(nil);web.evaluateJavaScript("action('join')");return}
@@ -641,6 +677,17 @@ final class App: NSObject, NSToolbarDelegate, NSToolbarItemValidation, NSApplica
  }
  func userContentController(_ controller:WKUserContentController,didReceive message:WKScriptMessage,replyHandler:@escaping (Any?,String?)->Void){
   guard message.frameInfo.isMainFrame else {replyHandler(nil,"无效请求");return}
+  if message.name=="tableCopy" {
+   guard let input=message.body as? [String:String],let html=input["html"],let plain=input["plain"],
+         html.utf8.count<16000000 else{replyHandler(nil,"表格过大，请分段复制");return}
+   let item=NSPasteboardItem()
+   item.setData(Data(html.utf8),forType:.html)
+   item.setString(plain,forType:.string)
+   let pasteboard=NSPasteboard.general
+   pasteboard.clearContents()
+   if pasteboard.writeObjects([item]){replyHandler(true,nil)}else{replyHandler(nil,"无法写入剪贴板")}
+   return
+  }
   if message.name=="closeWindow" {
    if win.isVisible && !importing && !saving && win.attachedSheet==nil {win.performClose(nil)}
    replyHandler(true,nil);return

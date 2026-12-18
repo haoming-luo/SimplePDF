@@ -99,7 +99,7 @@ function paragraphText(lines){
  return out
 }
 document.addEventListener('copy',e=>{
- if(!e.clipboardData||e.target.closest?.('textarea,input')||grid)return
+ if(!e.clipboardData||e.target.closest?.('textarea,input,[contenteditable]')||grid)return
  let text=paragraphText(selectedLines())
  if(!text)return
  e.preventDefault();e.clipboardData.setData('text/plain',text)

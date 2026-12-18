@@ -16,7 +16,7 @@ function paperMenu(e,el){
  placement={page:el.item.id,x:(e.clientX-r.left)/r.width,y:(e.clientY-r.top)/r.height}
  actions[k]()
  }
- contextual(e,[['在这里添加文字',()=>add('text')],['插入签名',()=>add('sign')],['插入图片',()=>add('image')]])
+ contextual(e,[...liveTables.menu(e,el),['在这里添加文字',()=>add('text')],['插入签名',()=>add('sign')],['插入图片',()=>add('image')]])
 }
 for(let n of ['writing','pad'])$(n).addEventListener('close',()=>placement=null)
 $('image').oncancel=()=>placement=null

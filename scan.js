@@ -79,15 +79,14 @@ async function recognizePage(el,manual=false){
  if(original&&Math.max(original.width,original.height)>=2050)c.getContext('2d').drawImage(original,0,0,c.width,c.height)
  else await pg.render({canvasContext:c.getContext('2d'),viewport:v,intent:'print'}).promise
  if(token!==session||!el.isConnected||!el.visible)return
- let rows,timeout
+ let rows
  try{
- if(!native)rows=await offlineOCR(c)
- else rows=await Promise.race([window.webkit.messageHandlers.recognize.postMessage(c.toDataURL('image/jpeg',.95).split(',')[1]),new Promise((_,reject)=>{timeout=setTimeout(()=>reject(Error('timeout')),20000)})])
- }finally{clearTimeout(timeout);c.width=0}
+ rows=await liveTables.tableOCR(c)
+ }finally{c.width=0}
  let doc=docs.find(doc=>doc.key===d.key)
  if(token!==session||!doc)return
  if(!rows.length){if(manual)warn('此页未识别到文字');return}
- if(native){
+ {
  rows.sort((a,b)=>a.y-b.y)
  let lines=[]
  for(let r of rows){

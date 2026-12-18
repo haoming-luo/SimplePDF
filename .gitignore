@@ -4,6 +4,7 @@ qa/
 *.zip
 *.cjs
 !smoke.cjs
+!table-test.cjs
 !desktop/main.cjs
 !desktop/preload.cjs
 !home-test.cjs

@@ -253,6 +253,29 @@ dialog .seg button{padding:7px}#shortcuts{margin-top:6px}#shortcuts button{font-
 #recognize{color:var(--red);font-weight:500}
 .txt.ocrLine span{font-family:-apple-system,sans-serif;letter-spacing:0}
 .native .sheet{box-shadow:0 1px 15px #00000015}
+#tableBar,#tableHandle,#tableHint{position:fixed;z-index:27;background:var(--panel);box-shadow:0 4px 18px #15213a22,0 0 0 1px #0001;border-radius:13px}
+#tableHandle{padding:4px;border-radius:7px;color:#007aff}
+#tableHandle:hover,#tableCopy{background:#087afe;color:white}
+#tableBar{display:flex;align-items:center;gap:2px;padding:4px}
+#tableBar button{padding:5px 9px;font-size:12px}
+#tableCopy:hover{background:#0568d9}
+#tableSize{font-size:12px;color:var(--muted);padding:0 8px;font-variant-numeric:tabular-nums}
+#tableBar #tableQuit{font-size:18px;padding:0 8px;color:var(--muted)}
+#tableMore{color:#097bfa}
+#tableHint{bottom:75px;left:50%;transform:translateX(-50%);padding:8px 15px;font-size:13px;pointer-events:none}
+#reader.tableFrame .sheet,#reader.tableFrame .sheet *{cursor:crosshair!important}
+.tableRegion{pointer-events:none;position:absolute;background:#007aff20;outline:2px solid #1684fc;border-radius:2px;z-index:6}
+#tablePreview{width:min(780px,92vw)}
+.tableScroll{overflow:auto;max-height:54vh;border:1px solid var(--line);border-radius:10px}
+#tableResult{border-collapse:collapse;width:100%;font-size:13px}
+#tableResult td{border:1px solid var(--line);padding:8px;min-width:60px;white-space:pre-wrap;user-select:text;-webkit-user-select:text}
+#tableResult td:focus{outline:2px solid #1684fc;outline-offset:-2px}
+#tablePreview footer{display:flex;margin-top:18px}
+#tableAdjust{display:flex;gap:4px;margin:-4px 0 10px;flex-wrap:wrap}
+#tableAdjust button{background:var(--surface);font-size:12px}
+#tableAdjust button:hover{background:var(--hover)}
+#tableResult td[contenteditable]{cursor:text}
+#reader:has(.tableRegion)~#hud,body:has(#tableHandle:not([hidden]),#tableBar:not([hidden]),#tableHint:not([hidden])) #hud{opacity:0;pointer-events:none}
 .native #hud{border-radius:24px}
 @media(prefers-color-scheme:dark){.native #work{--red:#64b4ff;--mat:#1a1a1d;--surface:#26262a;--muted:#c8c8ce;--line:#404044}}
 .pdfLink{position:absolute;cursor:pointer;border-radius:3px}.pdfLink:hover{background:#1c87e326}.drawing .pdfLink{pointer-events:none}

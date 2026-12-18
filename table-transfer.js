@@ -1,0 +1,94 @@
+// One selection, two clipboard representations. No untrusted markup from the PDF.
+const tableTransfer=(()=>{
+ function range(t,a=t.map[0][0],b=t.map.at(-1).at(-1)){
+  let top=Math.min(a.r,b.r),left=Math.min(a.c,b.c)
+  let bottom=Math.max(a.r+a.rs,b.r+b.rs),right=Math.max(a.c+a.cs,b.c+b.cs)
+  // Avoid splitting a merged cell along the boundary of a selection.
+  let more=true
+  while(more){
+   more=false
+   for(const c of t.cells){
+    if(c.r>=bottom||c.c>=right||c.r+c.rs<=top||c.c+c.cs<=left)continue
+    if(c.r>=top&&c.c>=left&&c.r+c.rs<=bottom&&c.c+c.cs<=right)continue
+    top=Math.min(top,c.r);bottom=Math.max(bottom,c.r+c.rs)
+    left=Math.min(left,c.c);right=Math.max(right,c.c+c.cs);more=true
+   }
+  }
+  return {top,left,bottom,right}
+ }
+ function slice(t,{top,left,bottom,right}=range(t)){
+  return t.map.slice(top,bottom).map((row,i)=>row.slice(left,right).map((cell,j)=>
+   cell.r===top+i&&cell.c===left+j?{rs:cell.rs,cs:cell.cs,text:cell.text}:null))
+ }
+ function sameHeader(a,b){
+  let key=r=>r.map(c=>c?.text.replace(/\s/g,'')||'').join('\t')
+  const labels=a.filter(c=>c?.text)
+  return labels.some(c=>/[A-Za-z\p{Script=Han}]/u.test(c.text))&&
+   !labels.some(c=>/^[-+]?\d+(?:[.,]\d+)?$/.test(c.text))&&
+   key(a)===key(b)&&a.every((c,i)=>c?.cs===b[i]?.cs&&c?.rs===b[i]?.rs)
+ }
+ function join(list){
+  let rows=slice(list[0])
+  for(let i=1;i<list.length;i++){
+   const a=list[i-1],b=list[i],next=slice(b)
+   if(a.cols!==b.cols)throw Error('列数不一致')
+   let skip=0,span=0
+   while(skip<next.length-1&&skip<rows.length&&skip<4&&sameHeader(rows[skip],next[skip])){
+    for(let c of next[skip])if(c)span=Math.max(span,skip+c.rs)
+    skip++
+    if(skip>=span)break
+   }
+   if(skip<span)skip=0
+   next.splice(0,skip)
+   const prev=rows.at(-1),first=next[0]
+   if(a.openEnd&&b.openStart&&prev.every((c,j)=>c&&c.rs===1&&first[j]?.rs===1&&c.cs===first[j].cs)&&
+      prev.some((c,j)=>c.text&&first[j].text&&!/^[\d.,+-]+$/.test(c.text))&&
+      prev.every((c,j)=>!c.text||!first[j].text||!/\d$/.test(c.text)||!/^\d/.test(first[j].text))){
+    prev.forEach((c,j)=>{let s=first[j].text
+     c.text+=/[a-z]$/i.test(c.text)&&/^[a-z]/i.test(s)?' '+s:s
+    })
+    next.shift()
+   }
+   rows.push(...next)
+  }
+  return rows
+ }
+ const esc=s=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
+ function formats(rows,widths){
+  let total=widths.reduce((a,b)=>a+b,0)
+  const pct=(i,n)=>100*widths.slice(i,i+n).reduce((a,b)=>a+b,0)/total
+  let plain=rows.map(row=>row.map(c=>c?.text.replace(/[\t\r\n]+/g,' ')||'').join('\t')).join('\n')
+  let html='<table border="1" cellspacing="0" cellpadding="4" width="100%" style="border-collapse:collapse;width:100%;table-layout:fixed"><colgroup>'
+  for(let i=0;i<widths.length;i++)html+='<col style="width:'+pct(i,1).toFixed(2)+'%">'
+  html+='</colgroup><tbody>'
+  for(const row of rows){
+   html+='<tr>'
+   row.forEach((c,i)=>{
+    if(!c)return
+    html+='<td'+(c.rs>1?' rowspan="'+c.rs+'"':'')+(c.cs>1?' colspan="'+c.cs+'"':'')+' style="width:'+pct(i,c.cs).toFixed(2)+'%;border:0.5pt solid #777777;padding:3pt 5pt;vertical-align:middle;font-size:10.5pt">'+(esc(c.text).replace(/\n/g,'<br>')||'')+'</td>'
+   })
+   html+='</tr>'
+  }
+  return {plain,html:html+'</tbody></table>'}
+ }
+ function event(e,data){
+  e.preventDefault();e.stopImmediatePropagation()
+  e.clipboardData.setData('text/plain',data.plain)
+  e.clipboardData.setData('text/html',data.html)
+ }
+ async function copy(data){
+  if(native){
+   return window.webkit.messageHandlers.tableCopy.postMessage({html:'<html><head><meta charset="UTF-8"></head><body>'+data.html+'</body></html>',plain:data.plain})
+  }
+  let sent=false
+  const send=e=>{event(e,data);sent=true}
+  window.addEventListener('copy',send,true)
+  try{document.execCommand('copy')}catch{}finally{window.removeEventListener('copy',send,true)}
+  if(sent)return
+  await navigator.clipboard.write([new ClipboardItem({
+   'text/plain':new Blob([data.plain],{type:'text/plain'}),
+   'text/html':new Blob([data.html],{type:'text/html'})
+  })])
+ }
+ return {range,slice,sameHeader,join,formats,event,copy}
+})()

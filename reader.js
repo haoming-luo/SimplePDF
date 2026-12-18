@@ -36,6 +36,7 @@ function syncSidebar(){
  reveal(rail,rail.children[at])
 }
 function showView(){
+ liveTables.clear()
  clearTimeout(settleTimer);fastScroll=false;lastScrollTime=0
  cancelPinch()
  document.body.classList.remove('focus')
@@ -114,6 +115,8 @@ $('page').onfocus=e=>e.target.select()
 $('page').onchange=e=>{let n=+e.target.value;if(Number.isInteger(n)&&n>0)goto(readingOrder[n-1]);e.target.value=localPage.get(at)+1}
 $('page').onkeydown=e=>{if(e.key==='Enter')e.target.blur()}
 function layout(preserve=false){
+ clearTimeout(paintTimer)
+ liveTables.clear()
  cancelPinch()
  if(grid||!pages.length)return
  readingOrder=pages.flatMap((p,i)=>p.d===current().d?[i]:[])
@@ -145,7 +148,17 @@ function layout(preserve=false){
 function manualZoom(z){return clamp(z,Math.min(.4,scale),Math.max(4,scale))}
 function setZoom(z){keepSpot(()=>{zoom=z;layout()})}
 actions.width=()=>setZoom('width');actions.in=()=>setZoom(manualZoom(scale*1.15));actions.out=()=>setZoom(manualZoom(scale/1.15));actions.zoom=()=>setZoom(zoom==='width'?'fit':'width');actions.fit=()=>{zoom='fit';layout();goto(at,true)}
-window.onresize=()=>{clearTimeout(paintTimer);paintTimer=setTimeout(()=>layout(true),110)}
+window.onresize=()=>{
+ clearTimeout(paintTimer)
+ if(grid||!pages.length)return
+ const width=reader.clientWidth,height=reader.clientHeight
+ paintTimer=setTimeout(()=>{
+  if(!pages.length||grid||typeof zoom==='number')return
+  const {w,h}=dims(current()),fit=(width-(native?40:46))/w
+  const wanted=clamp(zoom==='auto'?Math.min(fit,1.26):zoom==='width'?fit:Math.min(fit,(height-55)/h),.04,6)
+  if(Math.abs(wanted-scale)>.001)layout(true)
+ },110)
+}
 
 reader.onmousemove=e=>{if(e.clientY>innerHeight-94)touchHUD()}
 let settleTimer,fastScroll=false,lastScrollTime=0,lastScrollY=0
@@ -268,6 +281,7 @@ async function paintPage(el,small){
  try{
  let layer=new pdfjs.TextLayer({textContentSource:pg.streamTextContent(),container:txt,viewport:v2})
  await layer.render();await links(el,pg,v2)
+ if(el.visible&&txt.childElementCount)liveTables.prepare(txt,pg,v2)
  }catch(e){txt.dataset.error=String(e);console.warn(e)}
  }
  if(!small&&el.isConnected){restoreRecognition(el);await document.fonts.ready;highlightText(el)}

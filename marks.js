@@ -1,5 +1,6 @@
 let color='#182439',stroke=false,dirty=false,editing=null
 function setTool(k){
+ if(k)liveTables.clear()
  reader.classList.toggle('selectInk',k==='highlight');tool=k;reader.classList.toggle('drawing',!!k)
  for(let t of ['pen','highlight'])btn(t).classList.toggle('on',tool===t)
 }

@@ -1,8 +1,9 @@
 // Resolve the nearest glyph, never the surrounding whole-page container.
-function textPoint(sheet,x,y){
+function textPoint(sheet,x,y,cell){
  const candidates=[]
  for(let span of sheet.querySelectorAll('.txt span')){
  let node=span.firstChild
+ if(cell&&!cell.has(node))continue
  if(node?.nodeType!==3||!node.length)continue
  let r=span.getBoundingClientRect()
  if(!r.width||!r.height)continue
@@ -113,22 +114,33 @@ reader.addEventListener('pointerdown',e=>{
  if(e.button!==0||e.altKey||e.pointerType==='touch'||tool==='pen'||e.target.closest('.mark,.pdfLink')||e.detail>=2)return
  let sheet=e.target.closest('.sheet')
  if(!sheet||!e.target.closest('.txt'))return
- let start=textPoint(sheet,e.clientX,e.clientY)
+ let cell=liveTables.nodes(sheet,e)
+ let start=textPoint(sheet,e.clientX,e.clientY,cell)
  if(!start||(!e.target.closest('span')&&(tool||start.distance>14)))return
  e.preventDefault();e.stopImmediatePropagation()
  deselect();reader.focus({preventScroll:true})
  at=anchor=sheet.index;selected=new Set([current().id]);sync()
  clearColumns();getSelection().removeAllRanges()
- textDrag={start,sheet,id:e.pointerId,x:e.clientX,y:e.clientY}
+ textDrag={start,sheet,cell,id:e.pointerId,x:e.clientX,y:e.clientY}
  reader.setPointerCapture(e.pointerId)
 },true)
 function extendText(e){
  let d=textDrag
  if(!d||e.pointerId!==d.id||Math.hypot(e.clientX-d.x,e.clientY-d.y)<2)return
  let sheet=document.elementFromPoint(e.clientX,e.clientY)?.closest('.sheet')||d.sheet
- let end=textPoint(sheet,e.clientX,e.clientY)
+ const within=d.cell&&sheet===d.sheet&&liveTables.nodes(sheet,e)?.has(d.start.node)
+ let end=textPoint(sheet,e.clientX,e.clientY,within?d.cell:null)
  if(!end||!d.start.node.isConnected)return
- selectColumn(d,end,sheet)
+ if(within){
+  if(!columnMask||columnMask.anchor!==d.start.node||columnMask.focus!==end.node){
+   clearColumns()
+   const excluded=[]
+   for(const span of sheet.querySelectorAll('.txt span')){
+    if(!d.cell.has(span.firstChild)){span.classList.add('outsideColumn');excluded.push(span)}
+   }
+   columnMask={anchor:d.start.node,focus:end.node,excluded}
+  }
+ }else selectColumn(d,end,sheet)
  getSelection().setBaseAndExtent(d.start.node,d.start.offset,end.node,end.offset)
 }
 reader.addEventListener('pointermove',extendText)

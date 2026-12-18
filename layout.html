@@ -44,6 +44,19 @@
 </div>
 </div>
 <div id="palette" hidden></div><div id="context" hidden></div>
+<button id="tableHandle" title="选择整张表格" aria-label="选择整张表格" hidden><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M2 6h12M2 10h12M6 6v7"/></svg></button>
+<div id="tableBar" role="toolbar" aria-label="表格选区" hidden>
+ <span id="tableSize"></span><button id="tableCopy">复制表格</button>
+ <button id="tableAll">选整表</button><button id="tableMore" hidden>续表…</button><button id="tableReview">预览</button>
+ <button id="tableQuit" aria-label="取消选择" title="取消选择（Esc）">×</button>
+</div>
+<div id="tableHint" role="status" hidden>拖动框选表格 · Esc 取消</div>
+<dialog id="tablePreview">
+ <h2>复制表格</h2><p id="tableNote"></p>
+ <div id="tableAdjust" hidden><button id="tableSplit">在光标处分列</button><button id="tableJoin">合并右列</button><button id="tableJoinRow">合并下一行</button><button id="tableUndo">撤销调整</button></div>
+ <div class="tableScroll"><table id="tableResult"></table></div>
+ <footer><button id="tableRedraw">重新框选</button><span class="fill"></span><button data-close>取消</button><button class="accent" id="tableConfirm">复制表格</button></footer>
+</dialog>
 <div id="drop" hidden><div><i data-i="plus"></i><b id="target"></b></div></div>
 <dialog id="numberDialog"><h2>添加页码</h2>
 <div id="numberOptions">
