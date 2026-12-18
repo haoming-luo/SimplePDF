@@ -1,7 +1,7 @@
 <p align="center"><img src="logo.png" width="104" alt="Yeflo"></p>
 <h1 align="center">Yeflo · 页福楼</h1>
 <p align="center"><strong>A beautiful PDF app that gets out of your way.</strong><br>打开就能读，拖一拖就能整理。</p>
-<p align="center"><a href="https://github.com/haoming-luo/SimplePDF/releases/latest"><strong>下载 Yeflo · Download</strong></a>　·　<a href="GUIDE.md">使用指南</a>　·　<a href="LICENSE">MIT</a></p>
+<p align="center"><a href="https://github.com/haoming-luo/Yeflo/releases/latest"><strong>下载 Yeflo · Download</strong></a>　·　<a href="GUIDE.md">使用指南</a>　·　<a href="LICENSE">MIT</a></p>
 
 ---
 
