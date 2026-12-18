@@ -41,6 +41,31 @@ const tableTransfer=(()=>{
    if(skip<span)skip=0
    next.splice(0,skip)
    const prev=rows.at(-1),first=next[0]
+   // A cut row often resumes with blank key fields. Keep existing spans
+   // intact and append only text that belongs to the same column.
+   if(!skip&&a.slopes&&b.slopes&&first.length>=3&&
+      !first[0]?.text&&(!first[1]?.text||first[1].text.length<=2&&/\d/.test(prev[1]?.text||''))&&first.some(c=>c?.text)&&
+      first.every((c,j)=>c?.rs===1&&c.cs===1&&(!c.text||prev[j]?.cs===1))&&
+      (next.length===1||b.ys[1]-b.ys[0]<.7*(b.ys[2]-b.ys[1]))){
+    first.forEach((c,j)=>{if(c.text)prev[j].text+=c.text})
+    rows.push(...next.slice(1))
+    continue
+   }
+   if(!skip&&b.carry?.[0]&&!b.carry.every(Boolean)&&first[0]?.cs===1){
+    const prior=rows.findLast(r=>r[0])?.[0]
+    if(prior?.cs===1){
+     const splitRow=a.ys.at(-1)-a.ys.at(-2)<.72*(a.ys.at(-2)-a.ys.at(-3))&&
+      b.ys[1]-b.ys[0]<.72*(b.ys[2]-b.ys[1])&&
+      first.slice(1).every((c,j)=>c?.rs===1&&prev[j+1]?.rs===1&&c.cs===prev[j+1].cs)
+     prior.text+=first[0].text
+     prior.rs+=first[0].rs-(splitRow?1:0)
+     first[0]=null
+     if(splitRow){
+      first.forEach((c,j)=>{if(c)prev[j].text+=c.text})
+      next.shift()
+     }
+    }
+   }
    if(a.openEnd&&b.openStart&&prev.every((c,j)=>c&&c.rs===1&&first[j]?.rs===1&&c.cs===first[j].cs)&&
       prev.some((c,j)=>c.text&&first[j].text&&!/^[\d.,+-]+$/.test(c.text))&&
       prev.every((c,j)=>!c.text||!first[j].text||!/\d$/.test(c.text)||!/^\d/.test(first[j].text))){

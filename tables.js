@@ -10,7 +10,9 @@ const liveTables=(()=>{
  async function tableOCR(canvas){
   // If OCR bridges a divider, re-read the affected grid without borders.
   // Pack the cells on separate lines to avoid spinning up one worker per cell.
-  const tables=geo.detect(canvas,[]).slice(0,6),words=await recognize(canvas)
+  const grids=geo.scanGrids(canvas)
+  const tables=geo.detect(canvas,[],null,grids).slice(0,6),words=await recognize(canvas)
+  words.grids=grids
   for(let t of tables){
    let k=canvas.width/1000,H=canvas.height
    let xOf=w=>(w.x+w.w/2)*1000,yOf=w=>(w.y+w.h/2)*H/k
@@ -20,32 +22,58 @@ const liveTables=(()=>{
     let r=geo.index(t.ys,yOf(w)),c=geo.index(t.xs,xOf(w)),cell=t.map[r][c]
     return w.x*1000<t.xs[cell.c]-2||(w.x+w.w)*1000>t.xs[cell.c+cell.cs]+2
    })
-   if(!bridge&&current.length>=t.cells.length*.55)continue
+   const occupied=new Set(current.map(w=>t.map[geo.index(t.ys,yOf(w))]?.[geo.index(t.xs,xOf(w))]))
+   if(!bridge&&(t.slopes?occupied.size===t.cells.length:current.length>=t.cells.length*.55))continue
    if(t.cells.length<4&&!bridge)continue
    const chunks=[]
    let width=0,height=0
    for(let cell of t.cells){
+    if(!bridge&&t.cells.length>40&&occupied.has(cell))continue
     let x=Math.ceil(t.xs[cell.c]*k)+2,y=Math.ceil(t.ys[cell.r]*k)+2
     let w=Math.floor(t.xs[cell.c+cell.cs]*k)-x-2,h=Math.floor(t.ys[cell.r+cell.rs]*k)-y-2
     if(w<8||h<8)continue
-    chunks.push({x,y,w,h,top:height+12})
+    const slope=t.slopes?.[cell.r]||0
+    y+=Math.round((x+w/2-canvas.width/2)*slope)
+    x-=Math.round((y-(t.ys[0]+t.ys.at(-1))*k/2)*slope)
+    chunks.push({x,y,w,h,top:height+12,slope,cell})
     width=Math.max(width,w+24);height+=h+24
    }
-   if(!width||height>14000||width*height>12000000)continue
+   if(!width)continue
+   const replacements=new Map()
+   for(let start=0;start<chunks.length;){
+   const batch=[],base=chunks[start].top-12
+   height=0
+   while(start<chunks.length){
+    const a=chunks[start],end=a.top+a.h+12-base
+    if(batch.length&&(end>3800||width*end>4500000))break
+    batch.push({...a,top:a.top-base});height=end;start++
+   }
    const strip=document.createElement('canvas')
    strip.width=width;strip.height=height
    const ctx=strip.getContext('2d')
    ctx.fillStyle='white';ctx.fillRect(0,0,width,height)
-   for(let a of chunks)ctx.drawImage(canvas,a.x,a.y,a.w,a.h,12,a.top,a.w,a.h)
+   for(let a of batch){
+    ctx.save()
+    ctx.translate(12+a.w/2,a.top+a.h/2)
+    const pad=t.slopes?Math.min(4,Math.floor(a.h*.08)):0
+    ctx.beginPath();ctx.rect(-a.w/2+pad,-a.h/2+pad,a.w-2*pad,a.h-2*pad);ctx.clip()
+    ctx.rotate(-Math.atan(a.slope))
+    ctx.drawImage(canvas,-a.x-a.w/2,-a.y-a.h/2)
+    ctx.restore()
+   }
    let results=await recognize(strip).catch(()=>[])
    strip.width=0
-   let fixed=[]
    for(let w of results){
-    let y=(w.y+w.h/2)*height,a=chunks.find(b=>y>=b.top&&y<b.top+b.h)
+    let y=(w.y+w.h/2)*height,a=batch.find(b=>y>=b.top&&y<b.top+b.h)
     if(!a)continue
+    if(!replacements.has(a.cell))replacements.set(a.cell,[])
+    const fixed=replacements.get(a.cell)
     fixed.push({text:w.text,x:(a.x+w.x*width-12)/canvas.width,y:(a.y+w.y*height-a.top)/H,w:w.w*width/canvas.width,h:w.h*height/H})
    }
-   if(fixed.length>=current.length&&fixed.length)words.splice(0,words.length,...words.filter(w=>!inTable(w)),...fixed)
+   }
+   if(!bridge)for(let cell of occupied)replacements.delete(cell)
+   if(replacements.size)words.splice(0,words.length,...words.filter(w=>!inTable(w)||
+    !replacements.has(t.map[geo.index(t.ys,yOf(w))]?.[geo.index(t.xs,xOf(w))])),...[...replacements.values()].flat())
   }
   return words
  }
@@ -76,7 +104,7 @@ const liveTables=(()=>{
   if(!txt||!canvas||!el.done)return
   let saved=cache.get(txt)
   if(saved&&saved.count===txt.childElementCount&&saved.scan===txt.classList.contains('ocrLine'))return saved
-  let words=wordsOf(el),tables=geo.detect(canvas,words,txt.tableRules)
+  let words=wordsOf(el),tables=geo.detect(canvas,words,txt.tableRules,txt.grids)
   saved={tables,words,count:txt.childElementCount,scan:txt.classList.contains('ocrLine'),height:1000*el.offsetHeight/el.offsetWidth}
   cache.set(txt,saved)
   return saved
@@ -280,8 +308,15 @@ const liveTables=(()=>{
  // Continuation probes are limited to this document, not other open tabs.
  function matches(a,b){
   if(a.cols!==b.cols||a.kind!==b.kind)return false
-  if(a.xs.some((x,i)=>Math.abs(x-b.xs[i])>19))return false
+  const shift=b.xs[0]-a.xs[0]
+  if(Math.abs(shift)>55||a.xs.some((x,i)=>Math.abs(x+shift-b.xs[i])>15))return false
+  if(b.carry?.[0]&&!b.carry.every(Boolean))return true
   const first=transfer.slice(a)[0],next=transfer.slice(b)[0]
+  // A continued numbered list has data, not a second heading.
+  const number=c=>/^\d+$/.test(c?.text.trim())?Number(c.text):null
+  const last=number(transfer.slice(a).at(-1)[0])
+  if(last!==null&&number(next[0])===last+1)return true
+  if(a.slopes&&b.slopes&&a.cols>=3&&!next[0]?.text&&next.some(c=>c?.text))return true
   if(a.openEnd&&b.openStart||transfer.sameHeader(first,next))return true
   // Two different text headings are stronger evidence than matching column widths.
   let labels=row=>row.filter(c=>c&&/[a-z\p{Script=Han}]/iu.test(c.text)&&!/[0-9]/.test(c.text)).length
@@ -294,7 +329,7 @@ const liveTables=(()=>{
   let p=sheet.item,doc=origin(p)
   let pg=await doc.view.getPage(p.n)
   if(activeTable!==state)return
-  const v=pg.getViewport({scale:Math.min(1600/Math.max(...Object.values(dims(p))),3),rotation:(pg.rotate+p.r)%360})
+  const v=pg.getViewport({scale:2550/Math.max(...Object.values(dims(p))),rotation:(pg.rotate+p.r)%360})
   let c=document.createElement('canvas')
   c.width=Math.ceil(v.width);c.height=Math.ceil(v.height)
   await pg.render({canvasContext:c.getContext('2d'),viewport:v}).promise
@@ -305,12 +340,14 @@ const liveTables=(()=>{
    let tr=pdfjs.Util.transform(v.transform,item.transform),h=Math.hypot(tr[2],tr[3])*k
    words.push({text:item.str,x:tr[4]*k,r:tr[4]*k+item.width*v.scale*k,y:tr[5]*k-h*.33,h})
   }
+  let grids
   if(!words.length||/^[-—·\s]*(第\s*)?\d{1,5}(\s*页)?[-—·\s]*$/.test(words.map(w=>w.text).join(''))){
    words.length=0
    let rows=doc.recognized?.get(scanKey(p))||await tableOCR(c)
+   grids=rows.grids
    for(let w of rows)words.push({text:w.text,x:w.x*1000,r:(w.x+w.w)*1000,y:(w.y+w.h/2)*v.height*k,h:w.h*v.height*k})
   }
-  const tables=geo.detect(c,words,await geo.vectorRules(pg,v).catch(()=>null))
+  const tables=geo.detect(c,words,await geo.vectorRules(pg,v).catch(()=>null),grids)
   c.width=0
   return {tables,height:v.height*k}
  }
@@ -346,13 +383,23 @@ const liveTables=(()=>{
   const stack=[]
   let col=0,row=0
   const adjust=$('tableAdjust')
-  adjust.hidden=payload.rows.some(r=>r.some(c=>!c||c.cs!==1||c.rs!==1))
+  const local=payload.rows.some(r=>r.some(c=>!c||c.cs!==1||c.rs!==1))
+  adjust.hidden=false
+  $('tableJoin').textContent=local?'向右合并':'合并右列'
+  $('tableJoinRow').textContent=local?'向下合并':'合并下一行'
+  $('tableSplit').textContent=local?'拆开单元格':'在光标处分列'
   function update(){
    $('tableNote').textContent=(more?'第 '+(parts[0].index+1)+'–'+(parts.at(-1).index+1)+' 页 · ':'')+payload.rows.length+' 行 × '+payload.widths.length+' 列 · 点击单元格可修正内容'
    $('tableJoin').disabled=!body.contains(document.activeElement)||col>=payload.widths.length-1
    $('tableJoinRow').disabled=!body.contains(document.activeElement)||row>=payload.rows.length-1
    $('tableUndo').disabled=!stack.length
    $('tableSplit').disabled=!body.contains(document.activeElement)
+   if(local){
+    const c=payload.rows[row][col]
+    $('tableSplit').disabled||=!c||c.rs*c.cs===1
+    $('tableJoin').disabled||=!c||payload.rows[row][col+c.cs]?.rs!==c.rs
+    $('tableJoinRow').disabled||=!c||payload.rows[row+c.rs]?.[col]?.cs!==c.cs
+   }
   }
   let body=$('tableResult')
   function render(){
@@ -373,19 +420,37 @@ const liveTables=(()=>{
   adjust.onmousedown=e=>e.preventDefault()
   function save(){stack.push(structuredClone(payload));if(stack.length>10)stack.shift()}
   function combine(a,b){a.text=[a.text,b.text].filter(Boolean).join(' ')}
+  function mergeCell(right){
+   const a=payload.rows[row][col],r=right?row:row+a.rs,j=right?col+a.cs:col
+   const b=payload.rows[r][j]
+   combine(a,b)
+   if(right)a.cs+=b.cs
+   else a.rs+=b.rs
+   payload.rows[r][j]=null
+   render()
+  }
   $('tableJoin').onclick=()=>{
    save()
+   if(local)return mergeCell(true)
    for(let items of payload.rows)combine(items[col],items.splice(col+1,1)[0])
    payload.widths[col]+=payload.widths.splice(col+1,1)[0]
    render()
   }
   $('tableJoinRow').onclick=()=>{
    save()
+   if(local)return mergeCell(false)
    let next=payload.rows.splice(row+1,1)[0]
    payload.rows[row].forEach((c,j)=>combine(c,next[j]))
    render()
   }
   $('tableSplit').onclick=()=>{
+   if(local){
+    save()
+    const c=payload.rows[row][col]
+    for(let i=row;i<row+c.rs;i++)for(let j=col;j<col+c.cs;j++)
+     payload.rows[i][j]={rs:1,cs:1,text:i===row&&j===col?c.text:''}
+    render();return
+   }
    const sel=getSelection(),td=body.rows[row]?.cells[col]
    if(!td||!td.contains(sel.focusNode))return
    let r=document.createRange();r.selectNodeContents(td);r.setEnd(sel.focusNode,sel.focusOffset)
@@ -409,7 +474,7 @@ const liveTables=(()=>{
  async function prepare(txt,pg,viewport){
   try{
    let rules=await geo.vectorRules(pg,viewport)
-   if(txt.isConnected&&rules?.hs.length&&!cache.has(txt))txt.tableRules=rules
+   if(txt.isConnected&&rules?.hs.length){txt.tableRules=rules;cache.delete(txt)}
   }catch{} // Bitmap geometry remains available.
  }
  return {menu,clear,copy,analyze,select,preview,frame,nodes,prepare,tableOCR,selection:()=>activeTable}

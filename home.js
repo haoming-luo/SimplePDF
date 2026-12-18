@@ -11,15 +11,26 @@ if(window.yefloLaunch){
   finally{document.documentElement.classList.remove('openingPDF')}
  })
 }
+const updateStatus=document.createElement('div')
+updateStatus.id='updateStatus';updateStatus.hidden=true
+updateStatus.setAttribute('role','status')
+document.body.append(updateStatus)
+window.updateBusy=busy=>{
+ const button=$('checkUpdate')
+ button.disabled=busy;button.setAttribute('aria-busy',String(busy))
+ button.textContent=busy?'检查中…':'检查更新'
+ updateStatus.hidden=!busy||button.getClientRects().length>0
+ updateStatus.textContent=busy?'正在检查更新…':''
+}
 $('checkUpdate').onclick=async e=>{
- const button=e.currentTarget
- button.disabled=true;button.textContent='检查中…'
+ if(e.currentTarget.disabled)return
+ window.updateBusy(true)
  try{
   if(native)await window.webkit.messageHandlers.checkUpdate.postMessage(true)
   else if(window.yefloUpdate)await window.yefloUpdate()
   else window.open('https://github.com/haoming-luo/Yeflo/releases/latest','_blank','noopener,noreferrer')
  }catch{warn('暂时无法连接 GitHub，请稍后重试')}
- finally{button.disabled=false;button.textContent='检查更新'}
+ finally{window.updateBusy(false)}
 }
 window.addEventListener('recent-open',e=>addFiles([e.detail]))
 function renderRecent(rows){

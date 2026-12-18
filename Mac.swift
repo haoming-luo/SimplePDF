@@ -766,11 +766,19 @@ final class App: NSObject, NSToolbarDelegate, NSToolbarItemValidation, NSApplica
   }
  }
  var checkingUpdate=false
- func checkUpdate(){
-  guard !checkingUpdate else{return}
+ @objc func validateMenuItem(_ item:NSMenuItem)->Bool{
+  return (item.representedObject as? String) != "checkUpdate" || !checkingUpdate
+ }
+ func checkUpdate(_ done:@escaping ()->Void = {}){
+  guard !checkingUpdate else{done();return}
   checkingUpdate=true
+  web.evaluateJavaScript("window.updateBusy?.(true)")
   Task { @MainActor in
-   defer {checkingUpdate=false}
+   defer {
+    checkingUpdate=false
+    web.evaluateJavaScript("window.updateBusy?.(false)")
+    done()
+   }
    let current=Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "0"
    let alert=NSAlert()
    let releases=URL(string:"https://github.com/haoming-luo/Yeflo/releases/latest")!
@@ -822,7 +830,7 @@ final class App: NSObject, NSToolbarDelegate, NSToolbarItemValidation, NSApplica
  }
  func userContentController(_ controller:WKUserContentController,didReceive message:WKScriptMessage,replyHandler:@escaping (Any?,String?)->Void){
   guard message.frameInfo.isMainFrame else {replyHandler(nil,"无效请求");return}
-  if message.name=="checkUpdate"{checkUpdate();replyHandler(true,nil);return}
+  if message.name=="checkUpdate"{checkUpdate{replyHandler(true,nil)};return}
   if message.name=="thumbnail",let input=message.body as? [String:Any] {
    if input["clear"] as? Bool==true{previews.removeAll();replyHandler(true,nil);return}
    thumbnail(input,reply:replyHandler);return
@@ -849,7 +857,11 @@ final class App: NSObject, NSToolbarDelegate, NSToolbarItemValidation, NSApplica
     do{
      let request=VNRecognizeTextRequest()
      request.recognitionLevel = .accurate
-     request.recognitionLanguages=["zh-Hans","en-US"]
+     let supported=try request.supportedRecognitionLanguages()
+     let languages=["en-US","fr-FR","ja-JP","ko-KR","zh-Hans","zh-Hant","de-DE","es-ES"].filter{supported.contains($0)}
+     if !languages.isEmpty{request.recognitionLanguages=languages}
+     request.automaticallyDetectsLanguage=true
+     request.customWords=["thermomechanical","microstructure","viscoelasticity","elastoplasticity","anisotropy","thermodynamics","thermomécanique","viscoélasticité","élastoplasticité","microstructure","anisotropie","thermodynamique","MPa","GPa","kPa","MHz","kHz","μm"]
      request.usesLanguageCorrection=true
      try VNImageRequestHandler(data:data,options:[:]).perform([request])
      let rows:[[String:Any]]=(request.results ?? []).compactMap{ item in

@@ -272,6 +272,9 @@ dialog .seg button{padding:7px}#shortcuts{margin-top:6px}#shortcuts button{font-
 #reader.tableFrame .sheet,#reader.tableFrame .sheet *{cursor:crosshair!important}
 .tableRegion{pointer-events:none;position:absolute;background:#007aff20;outline:2px solid #1684fc;border-radius:2px;z-index:6}
 #tablePreview{width:min(780px,92vw)}
+#updateStatus:not([hidden]){position:fixed;z-index:10000;top:70px;right:24px;padding:10px 16px;border-radius:20px;background:Canvas;color:CanvasText;box-shadow:0 3px 18px #0002;font-size:13px}
+#checkUpdate[aria-busy=true]::before,#updateStatus::before{content:"";display:inline-block;width:.85em;height:.85em;margin-right:6px;vertical-align:-.12em;border:1.6px solid currentColor;border-right-color:transparent;border-radius:50%;animation:yefloChecking .8s linear infinite}
+@keyframes yefloChecking{to{transform:rotate(360deg)}}
 .tableScroll{overflow:auto;max-height:54vh;border:1px solid var(--line);border-radius:10px}
 #tableResult{border-collapse:collapse;width:100%;font-size:13px}
 #tableResult td{border:1px solid var(--line);padding:8px;min-width:60px;white-space:pre-wrap;user-select:text;-webkit-user-select:text}

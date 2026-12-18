@@ -11,6 +11,69 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict')
  await p.goto('file://'+process.cwd()+'/dist/Yeflo.html')
  const ev=f=>p.evaluate(f)
  await ev(async()=>{
+  let calls=0,finish
+  window.yefloUpdate=()=>new Promise(resolve=>{calls++;finish=resolve})
+  const button=$('checkUpdate')
+  button.click();button.click()
+  if(calls!==1||!button.disabled||getComputedStyle(button,'::before').animationName!=='yefloChecking')throw Error('update busy')
+  finish();await Promise.resolve()
+  if(button.disabled)throw Error('update reset')
+  delete window.yefloUpdate
+  const t=tableGeometry.fill({xs:[0,20,40],ys:[0,20,40],joinY:(r,c)=>c===0},[])
+  liveTables.preview({t,range:tableTransfer.range(t)})
+  const cell=()=>$('tableResult').rows[0].cells[0]
+  cell().focus();$('tableSplit').click()
+  if(cell().rowSpan!==1)throw Error('split merged')
+  cell().focus();$('tableJoinRow').click()
+  if(cell().rowSpan!==2)throw Error('restore merged')
+  $('tableUndo').click()
+  if(cell().rowSpan!==1)throw Error('undo merged')
+  $('tablePreview').close()
+ })
+ // Vary density, slope and row height independently of uploaded samples.
+ for(const [cols,rows,angle] of [[3,4,.012],[6,17,-.015],[10,13,.006],[9,3,0]]){
+  const shape=await p.evaluate(({cols,rows,angle})=>{
+   const c=document.createElement('canvas')
+   c.width=1200;c.height=1600
+   const ctx=c.getContext('2d')
+   ctx.translate(600,800);ctx.rotate(angle);ctx.translate(-600,-800)
+   ctx.lineWidth=1.6
+   let y=140
+   for(let r=0;r<rows;r++){
+    let h=60+20*(r%3)
+    for(let j=0;j<cols;j++){
+     ctx.strokeRect(130+900*j/cols,y,900/cols,h)
+     ctx.fillText('row '+r,141+900*j/cols,y+24)
+    }
+    ctx.clearRect(555,y-2,55,4)
+    y+=h
+   }
+   return tableGeometry.scanGrids(c).map(g=>tableGeometry.fill(g,[]).cells.length)
+  },{cols,rows,angle})
+  assert.deepEqual(shape,[cols*rows])
+ }
+ for(const angle of [.008,-.014]){
+  const result=await p.evaluate(angle=>{
+   const c=document.createElement('canvas')
+   c.width=1200;c.height=1600
+   const ctx=c.getContext('2d')
+   ctx.translate(600,800);ctx.rotate(angle);ctx.translate(-600,-800)
+   ctx.lineWidth=1.5
+   ctx.strokeRect(142,120,916,1400)
+   for(const [y,cols,rows,h] of [[280,6,3,100],[900,4,5,32]]){
+    for(let r=0;r<rows;r++){
+     for(let j=0;j<cols;j++){
+      const span=r!==rows-1?1:cols===6?(j===0?2:4):j===2?2:1
+      ctx.strokeRect(150+900*j/cols,y+r*h,900*span/cols,h)
+      j+=span-1
+     }
+    }
+   }
+   return tableGeometry.scanGrids(c).map(g=>tableTransfer.slice(tableGeometry.fill(g,[])).map(row=>row.filter(Boolean).map(c=>c.cs)))
+  },angle)
+  assert.deepEqual(result,[[[1,1,1,1,1,1],[1,1,1,1,1,1],[2,4]],[[1,1,1,1],[1,1,1,1],[1,1,1,1],[1,1,1,1],[1,1,2]]])
+ }
+ await ev(async()=>{
   let pdf=await PDFLib.PDFDocument.create()
   for(let i=0;i<5;i++){
    let pg=pdf.addPage([600,700])

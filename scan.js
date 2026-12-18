@@ -5,7 +5,14 @@ async function offlineOCR(c){
  worker=new Worker(url)
  const {width,height}=c,pixels=c.getContext('2d').getImageData(0,0,width,height).data
  return await new Promise((resolve,reject)=>{
- worker.onmessage=({data})=>data.error?reject(Error(data.error)):resolve(data.rows)
+ worker.onmessage=({data})=>{
+  if(data.language){
+   const model=$('ocr-'+data.language)
+   if(!model)return reject(Error('Missing OCR model'))
+   worker.postMessage({model:model.textContent})
+  }else if(data.error)reject(Error(data.error))
+  else resolve(data.rows)
+ }
  worker.onerror=e=>reject(Error(e.message))
  timer=setTimeout(()=>reject(Error('OCR timeout')),90000)
  worker.postMessage({width,height,pixels},[pixels.buffer])
@@ -54,6 +61,7 @@ function restoreRecognition(el){
  txt.removeAttribute('data-main-rotation')
  txt.style.width=txt.style.height='100%'
  txt.classList.add('ocrLine')
+ txt.grids=rows.grids
  const height=el.offsetHeight,width=el.offsetWidth
  txt.replaceChildren(...rows.map(row=>{
  let span=document.createElement('span')
@@ -94,7 +102,7 @@ async function recognizePage(el,manual=false){
  if(!line||r.y-line[0].y>.46*Math.max(r.h,line[0].h))lines.push([r])
  else line.push(r)
  }
- rows=lines.flatMap(line=>line.sort((a,b)=>a.x-b.x))
+ rows=Object.assign(lines.flatMap(line=>line.sort((a,b)=>a.x-b.x)),{grids:rows.grids})
  }
  ;(doc.recognized??=new Map()).set(key,rows)
  for(let canvas of reader.querySelectorAll('.sheet>canvas')){

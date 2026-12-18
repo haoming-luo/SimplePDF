@@ -23,8 +23,10 @@ for d in ['dist','dist/Yeflo.app/Contents/Resources']:
  if d=='dist':
   o=root/'ocr'
   payload=read(o/'tesseract-core-simd-lstm.wasm.js')+'\n'+read('ocr-worker.js')
-  payload=payload.replace('LANGDATA',json.dumps({lang:base64.b64encode((o/(lang+'.traineddata')).read_bytes()).decode() for lang in ['chi_sim','eng']}))
-  extra='<template>'+html.escape('Tesseract.js-core 6.0.0 and tessdata_fast: '+read(o/'LICENSE'))+'</template><script id="ocr-source" type="text/plain">'+payload.replace('</script','<\\/script')+'</script>'
+  # Keep language payloads outside worker source. Transfer only requested models.
+  for lang in ['chi_sim','eng','fra','deu','spa','chi_tra','jpn','kor']:
+   extra+='<script type="text/plain" id="ocr-'+lang+'">'+base64.b64encode((o/(lang+'.traineddata')).read_bytes()).decode()+'</script>'
+  extra+='<template>'+html.escape('Tesseract.js-core 6.0.0 and tessdata_fast: '+read(o/'LICENSE'))+'</template><script id="ocr-source" type="text/plain">'+payload.replace('</script','<\\/script')+'</script>'
  head,sep,tail=page.replace('LOGO_DATA',base64.b64encode(P('logo.png').read_bytes()).decode()).rpartition('</body>')
  P(d+'/Yeflo.html').write_text(head+extra+sep+tail)
 

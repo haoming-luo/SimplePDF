@@ -88,7 +88,7 @@ const tableGeometry=(()=>{
    cell.words.push(w)
   }
   for(let c of cells)c.text=textOf(c.words)
-  return {xs:t.xs,ys:t.ys,kind:t.kind,cells,map,rows,cols,openStart:t.openStart,openEnd:t.openEnd}
+  return {xs:t.xs,ys:t.ys,kind:t.kind,cells,map,rows,cols,openStart:t.openStart,openEnd:t.openEnd,slopes:t.slopes,carry:t.carry}
  }
  function ruled({hs,vs},words){
   const tables=[],seen=new Set()
@@ -114,6 +114,7 @@ const tableGeometry=(()=>{
    if(xs.length<3||ys.length<2||xs.at(-1)-xs[0]<65||xs.length*ys.length>14000)continue
    const cut=(ls,p,a,b)=>ls.some(l=>Math.abs(l.p-p)<4.5&&l.a<=a+(b-a)*.3&&l.b>=b-(b-a)*.3)
    const t=fill({xs,ys,kind:'grid',openStart,openEnd,
+    carry:xs.slice(1).map((x,c)=>!cut(h,ys[0],xs[c],x)),
     joinX:(r,c)=>!cut(v,xs[c],ys[r],ys[r+1]),
     joinY:(r,c)=>!cut(h,ys[r],xs[c],xs[c+1])},words)
    if(t&&t.cells.length>=2)tables.push(t)
@@ -198,7 +199,172 @@ const tableGeometry=(()=>{
   }
   return {hs,vs}
  }
- function detect(canvas,words,extra){
+ // On scans, follow long rules at their own angle. A page frame may
+ // run beside several unrelated tables: evaluate dividers one row at a time.
+ // Broken rules in scanned forms: vote along each slope, then check
+ // divider coverage locally, including short segments in merged headers.
+ function formGrids(m,W,H,k){
+  const candidates=[]
+  for(let j=-8;j<=8;j++){
+   const s=j*.003,off=Int32Array.from({length:W},(_,x)=>x+W*Math.round((x-W/2)*s))
+   for(let y=16;y<H-16;y++){
+    let score=0
+    for(let x=0;x<W;x++)score+=m[y*W+off[x]]
+    if(score>W*.30){
+     let count=0
+     for(let x=0;x<W;x+=24){
+      let n=0
+      for(let a=x;a<x+24;a++)n+=m[y*W+off[a]]
+      if(n>20)count++
+     }
+     if(count>=9)candidates.push({y,s,score:score+count*20})
+    }
+   }
+  }
+  const lines=[]
+  for(let l of candidates.sort((a,b)=>b.score-a.score)){
+   if(!lines.some(a=>Math.abs(l.y-a.y)<12))lines.push(l)
+  }
+  if(lines.length<2||lines.length>120)return []
+  lines.sort((a,b)=>a.y-b.y)
+  const s=mid(lines.map(l=>l.s))
+  const bars=[]
+  for(let i=1;i<lines.length;i++){
+   const p=lines[i-1],q=lines[i],h=q.y-p.y,peaks=[]
+   for(let x=30;x<W-30;x++){
+    let n=0,solid=0
+    const a=p.y+Math.round((x-W/2)*p.s)+2,b=q.y+Math.round((x-W/2)*q.s)-2
+    for(let y=a;y<b;y++){
+     let pos=y*W+x-Math.round((y-H/2)*s)
+     if(m[pos])solid++
+     if(m[pos]||m[pos-1]||m[pos+1])n++
+    }
+    if(n>.45*(b-a)&&solid>.18*(b-a))peaks.push({x,n:n/(b-a),solid:solid/(b-a)})
+   }
+   bars.push(group(peaks,p=>p.x,7).map(g=>g.sort((a,b)=>b.solid-a.solid)[0]))
+  }
+  const groups=[]
+  for(let [i,row] of bars.entries()){
+   const height=lines[i+1].y-lines[i].y
+   if(height<18)continue
+   const xs=row.filter(p=>height<55?p.n>.90&&p.solid>.55:p.n>.72&&p.solid>.4).map(p=>p.x)
+   // A printed page frame often runs parallel to both sides of the table.
+   if(xs.length>3&&xs[1]-xs[0]<20)xs.shift()
+   if(xs.length>3&&xs.at(-1)-xs.at(-2)<20)xs.pop()
+   for(const end of [0,xs.length-1]){
+    const neighbor=xs[end===0?1:end-1]
+    if(Math.abs(neighbor-xs[end])>55)continue
+    const outside=bars[i-1]?.some(p=>Math.abs(p.x-xs[end])<5)||bars[i+1]?.some(p=>Math.abs(p.x-xs[end])<5)
+    if(outside&&bars.some(a=>a.length<=2&&a.some(p=>Math.abs(p.x-xs[end])<5))&&xs.length>3){
+     if(end===0)xs.shift()
+     else xs.pop()
+    }
+   }
+   if(xs.length<3||xs.at(-1)-xs[0]<W*.35)continue
+   let g=groups.at(-1)
+   if(!g||g.end!==i||Math.abs(g.left-xs[0])>10||Math.abs(g.right-xs.at(-1))>10){
+    g={start:i,left:xs[0],right:xs.at(-1),rows:[]};groups.push(g)
+   }
+   g.end=i+1;g.rows.push(xs)
+  }
+  const result=[]
+  for(let g of groups){
+   if(g.rows.length===1&&lines[g.end].y-lines[g.start].y<90)continue
+   const ls=lines.slice(g.start,g.end+1),cy=(ls[0].y+ls.at(-1).y)/2
+   const xs=group(g.rows.flat(),x=>x,7).filter(a=>a.length>=Math.min(2,g.rows.length)).map(a=>mid(a))
+   if(xs.length<4||xs.some((x,i)=>i&&x-xs[i-1]<18))continue
+   function horizontal(r,c){
+    const l=ls[r],a=Math.round(xs[c]+4-(l.y-H/2)*s),b=Math.round(xs[c+1]-4-(l.y-H/2)*s)
+    let n=0
+    for(let x=a;x<b;x++){
+     const pos=x+W*(l.y+Math.round((x-W/2)*l.s))
+     if(m[pos]||m[pos-W]||m[pos+W]||m[pos-2*W]||m[pos+2*W])n++
+    }
+    return n/(b-a)
+   }
+   const widths=ls.map((_,r)=>xs.slice(1).map((_,c)=>horizontal(r,c)))
+   if(widths.some(row=>row.filter(x=>x>.6).length<row.length*.35))continue
+   result.push({kind:'grid',xs:xs.map(x=>(x-(cy-H/2)*s)*k),ys:ls.map(l=>l.y*k),
+    slopes:ls.slice(1).map(l=>l.s),
+    joinX:(r,c)=>!g.rows[r].some(x=>Math.abs(xs[c]-x)<6),
+    joinY:(r,c)=>widths[r][c]<(c===0 ? .67 : .38),
+    carry:widths[0].map(x=>x<.38)})
+  }
+  return result
+ }
+ function scanGrids(canvas){
+  const W=1200,H=Math.round(W*canvas.height/canvas.width),k=1000/W
+  if(!H||H>4000)return []
+  const c=document.createElement('canvas')
+  c.width=W;c.height=H
+  const ctx=c.getContext('2d')
+  ctx.drawImage(canvas,0,0,W,H)
+  const px=ctx.getImageData(0,0,W,H).data,m=new Uint8Array(W*H)
+  for(let i=0;i<m.length;i++)m[i]=px[4*i]+px[4*i+1]+px[4*i+2]<640&&px[4*i+3]>100
+  c.width=0
+  const hits=[]
+  const forms=formGrids(m,W,H,k)
+  for(let j=-10;j<=10;j++){
+   const slope=j*.003,shift=Int32Array.from({length:W},(_,x)=>Math.round((x-W/2)*slope)*W+x)
+   for(let y=0;y<H;y++){
+    let a=0,n=0,b=0,solid=0
+    for(let x=0;x<=W;x++){
+     const i=y*W+shift[x]
+     if(x<W&&(m[i]||m[i-W]||m[i+W])){
+      if(!n)a=x
+      n++;solid+=m[i]||0;b=x
+     }else if(n&&(x-b>4||x===W)){
+      if(n>W*.23&&n>.94*(b-a)&&solid>n*.34)hits.push({a,b,y,slope,score:n+solid})
+      n=solid=0
+     }
+    }
+   }
+  }
+  const lines=[]
+  for(const l of hits.sort((a,b)=>b.score-a.score)){
+   if(!lines.some(p=>Math.abs(l.y-p.y)<8))lines.push(l)
+  }
+  lines.sort((a,b)=>a.y-b.y)
+  const blocks=[]
+  for(let i=1;i<lines.length;i++){
+   const p=lines[i-1],q=lines[i],h=q.y-p.y,s=(p.slope+q.slope)/2
+   if(h<12||Math.abs(p.a-q.a)>30||Math.abs(p.b-q.b)>30)continue
+   const left=(p.a+q.a)/2,right=(p.b+q.b)/2,cy=(p.y+q.y)/2
+   const peaks=[]
+   for(let x=Math.max(2,Math.round(left)-10);x<=Math.min(W-3,right+10);x++){
+    let n=0,solid=0
+    const top=p.y+Math.round((x-W/2)*p.slope)+1,end=q.y+Math.round((x-W/2)*q.slope)-1
+    for(let y=top;y<end;y++){
+     const pos=y*W+x-Math.round((y-cy)*s)
+     if(m[pos])solid++
+     if(m[pos]||m[pos-1]||m[pos+1])n++
+    }
+    if(n>(h<55 ? .91 : .78)*(end-top)&&solid>(h<55 ? .60 : .22)*(end-top))peaks.push(x)
+   }
+   let bars=group(peaks,x=>x,4).map(g=>mid(g))
+   const a=bars.filter(x=>Math.abs(x-left)<15).at(-1),b=bars.find(x=>Math.abs(x-right)<15)
+   if(a==null||b==null)continue
+   bars=bars.filter(x=>x>=a&&x<=b)
+   if(bars.length<3)continue
+   let block=blocks.at(-1)
+   if(!block||block.bottom!==p||Math.abs(block.a-a)>16||Math.abs(block.b-b)>16){
+    block={a,b,rows:[],ys:[p.y]};blocks.push(block)
+   }
+   block.bottom=q;block.ys.push(q.y);block.rows.push({bars,s,cy})
+  }
+  const fallback=blocks.map(({rows,ys})=>{
+   const cy=(ys[0]+ys.at(-1))/2,s=mid(rows.map(r=>r.s))
+   const edges=rows.map(r=>r.bars.map(x=>x+(r.cy-cy)*s))
+   const xs=group(edges.flat(),x=>x,6).map(g=>mid(g)).filter(x=>
+    rows.length<3||edges.filter(a=>a.some(v=>Math.abs(v-x)<=5)).length>=2||
+    edges.some((a,i)=>ys[i+1]-ys[i]>55&&a.some(v=>Math.abs(v-x)<=5)))
+   return {kind:'grid',xs:xs.map(x=>x*k),ys:ys.map(y=>y*k),slopes:rows.map(r=>r.s),
+    joinX:(r,c)=>!edges[r].some(x=>Math.abs(xs[c]-x)<=5)}
+  })
+  return forms.concat(fallback.filter(t=>!forms.some(f=>Math.min(f.ys.at(-1),t.ys.at(-1))-Math.max(f.ys[0],t.ys[0])>6)))
+   .sort((a,b)=>a.ys[0]-b.ys[0])
+ }
+ function detect(canvas,words,extra,grids){
   let edges=rules(canvas)
   if(extra){
    for(let key of ['hs','vs']){
@@ -216,6 +382,21 @@ const tableGeometry=(()=>{
    }
   }
   let tables=ruled(edges,words)
+  if(extra?.hs.length&&extra.vs.length){
+   for(let t of ruled(extra,words)){
+    let i=tables.findIndex(b=>Math.abs(b.xs[0]-t.xs[0])<5&&Math.abs(b.xs.at(-1)-t.xs.at(-1))<5&&
+     Math.abs(b.ys[0]-t.ys[0])<5&&Math.abs(b.ys.at(-1)-t.ys.at(-1))<5)
+    if(i>=0&&t.rows>=tables[i].rows)tables[i]=t
+   }
+  }
+  if(grids?.length){
+   tables=tables.filter(t=>{
+    if((t.ys.at(-1)-t.ys[0])/t.rows<9)return false
+    if(t.xs.at(-1)-t.xs[0]<90)return false
+    return !grids.some(g=>g.xs[0]<t.xs.at(-1)&&g.xs.at(-1)>t.xs[0]&&g.ys[0]<t.ys.at(-1)+5&&g.ys.at(-1)>t.ys[0]-5)
+   })
+   tables.unshift(...grids.map(g=>fill(g,words)).filter(Boolean))
+  }
   if(!words.length)return tables
   const available=()=>words.filter(w=>!tables.some(t=>inside(t,(w.x+w.r)/2,w.y)))
   // Scientific three-line tables: match parallel horizontal rules.
@@ -227,7 +408,7 @@ const tableGeometry=(()=>{
    if(tables.some(t=>inside(t,(a.a+a.b)/2,a.p)))continue
    let lines=linesOf(available().filter(w=>w.y>a.p&&w.y<b.p&&w.x>=a.a-2&&w.r<=a.b+2))
    let t=free(lines,{x:a.a,r:a.b,y:a.p,b:b.p})
-   if(t)tables.push(t)
+    if(t&&(!grids?.length||t.cols>=3||t.cells.some(c=>/\d/.test(c.text))))tables.push(t)
   }
   let rows=[]
   function flush(){
@@ -248,5 +429,5 @@ const tableGeometry=(()=>{
  function frame(words,box){
   return free(linesOf(words.filter(w=>w.y>=box.y&&w.y<=box.b&&(w.x+w.r)/2>=box.x&&(w.x+w.r)/2<=box.r)),box,true)
  }
- return {detect,frame,fill,inside,index,textOf,vectorRules}
+ return {detect,frame,fill,inside,index,textOf,vectorRules,scanGrids}
 })()
