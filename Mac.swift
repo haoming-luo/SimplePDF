@@ -229,7 +229,7 @@ final class App: NSObject, NSToolbarDelegate, NSToolbarItemValidation, NSApplica
      _=try await web.evaluateJavaScript("window.chunks=[];true")
      for base in stride(from:0,to:bytes.count,by:786432){
       let str=bytes[base..<min(base+786432,bytes.count)].base64EncodedString()
-      _=try await web.callAsyncJavaScript("chunks.push(Uint8Array.from(atob(data),x=>x.charCodeAt(0)))",arguments:["data":str],in:nil,contentWorld:.page)
+      _=try await web.callAsyncJavaScript("if(Uint8Array.fromBase64)chunks.push(Uint8Array.fromBase64(data));else{let s=atob(data),b=new Uint8Array(s.length);for(let i=0;i<s.length;i++)b[i]=s.charCodeAt(i);chunks.push(b)}",arguments:["data":str],in:nil,contentWorld:.page)
      }
      _=try await web.callAsyncJavaScript("incoming.push(new File(chunks,name,{type:'application/pdf'}));window.chunks=[]",arguments:["name":url.lastPathComponent],in:nil,contentWorld:.page)
     }
@@ -269,6 +269,32 @@ final class App: NSObject, NSToolbarDelegate, NSToolbarItemValidation, NSApplica
    }
   }
   #if DEBUG
+  if checking,let source=ProcessInfo.processInfo.environment["YEFLO_BENCH"]{
+   view.callAsyncJavaScript("""
+    window.benchStart=performance.now()
+    window.bench={}
+    rememberFile=()=>{}
+    const add=addFiles
+    addFiles=async(...a)=>{bench.bytes=performance.now()-benchStart;await add(...a);bench.layout=performance.now()-benchStart}
+    new MutationObserver(()=>{
+     if(!bench.canvas&&reader.querySelector('.sheet>canvas'))bench.canvas=performance.now()-benchStart
+    }).observe(reader,{childList:true,subtree:true})
+   """,arguments:[:],in:nil,in:.page){_ in
+    self.pending=[URL(fileURLWithPath:source)];self.receiveFiles()
+    view.callAsyncJavaScript("""
+     const wait=async f=>{while(!f())await new Promise(resolve=>setTimeout(resolve,15))}
+     await wait(()=>reader.firstChild?.done)
+     bench.ready=performance.now()-benchStart
+     await wait(()=>rail.querySelector('.thumb img'))
+     bench.thumb=performance.now()-benchStart
+     let tick=performance.now();goto(48,true)
+     await wait(()=>reader.children[48]?.done)
+     bench.jump=performance.now()-tick
+     return JSON.stringify(bench)
+    """,arguments:[:],in:nil,in:.page){res in print(res);exit(0)}
+   }
+   return
+  }
   if checking && CommandLine.arguments.contains("--tabs-test"){
    Task { @MainActor in
     do{
@@ -320,6 +346,20 @@ final class App: NSObject, NSToolbarDelegate, NSToolbarItemValidation, NSApplica
     $('tocRows').firstChild.children[1].value='封面'
     addTocRow(2,'研究方法',1);addTocRow(4,'材料参数',2);validateToc();$('applyToc').click()
     if(!showOutline||!pages[3].toc.length)throw Error('outline')
+    await actions.toc()
+    let row=$('tocRows').firstChild
+    row.lastChild.firstChild.click()
+    let inserted=row.nextElementSibling
+    inserted.children[0].value=3
+    inserted.children[1].value='插入'
+    inserted.lastChild.children[2].click()
+    inserted.lastChild.children[1].click()
+    if(tocValues()[1].title!=='插入')throw Error('move')
+    validateToc();$('applyToc').click()
+    let test=await pdfjs.getDocument({data:await build(pages)}).promise
+    const bookmarks=await test.getOutline()
+    if(bookmarks[1].title!=='插入'||await test.getPageIndex(bookmarks[1].dest[0])!==2||bookmarks[2].title!=='研究方法')throw Error('manual order')
+    actions.undo()
     actions.undo()
     if(pages[3].toc)throw Error('undo')
     actions.redo()
@@ -509,14 +549,18 @@ final class App: NSObject, NSToolbarDelegate, NSToolbarItemValidation, NSApplica
      print("window",full,"available",self.win.screen!.visibleFrame)
      let area=self.win.screen!.visibleFrame
      print("before",initial)
-     guard full.minX==initial.minX,full.width==initial.width,full.minY==area.minY,
+     guard full.minX==area.minX,full.width==area.width,full.minY==area.minY,
            full.maxY==area.maxY,!self.win.styleMask.contains(.fullScreen) else {exit(6)}
+     let restore=NSEvent.mouseEvent(with:.leftMouseDown,location:NSPoint(x:150,y:full.height-20),modifierFlags:[],timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:self.win.windowNumber,context:nil,eventNumber:2,clickCount:2,pressure:1)!
+     NSApp.sendEvent(restore)
+     guard self.win.frame.equalTo(initial) else{print("restore failed",self.win.frame);exit(12)}
+     self.toggleWindowSize()
      _=try await view.evaluateJavaScript("actions.focus()")
      try await Task.sleep(nanoseconds:400000000)
      let gap=try await view.evaluateJavaScript("innerHeight-reader.getBoundingClientRect().bottom")
      print("focus",self.win.frame,"gap",gap as Any)
      guard self.win.frame.equalTo(full),(gap as? Double)==0 else{exit(7)}
-     for key in ["find","closeTab"]{
+     for key in ["find"]{
       let item=NSApp.mainMenu!.items.flatMap{$0.submenu?.items ?? []}.first{($0.representedObject as? String)==key}!
       print(key,item.keyEquivalent)
       self.command(item)
@@ -610,27 +654,23 @@ final class App: NSObject, NSToolbarDelegate, NSToolbarItemValidation, NSApplica
     return event
    }
    guard event.clickCount==2,point.y>=self.win.contentLayoutRect.maxY,
-         !self.win.styleMask.contains(.fullScreen),let root=self.web.superview else{return event}
+         !self.win.styleMask.contains(.fullScreen),let root=self.win.contentView?.superview else{return event}
    let size=self.win.frame.size
    if point.y >= size.height-7 {
     // Leave diagonal resizing to AppKit at both corners.
-    guard point.x>16,point.x<size.width-16,let area=self.win.screen?.visibleFrame else{return event}
-    var frame=self.win.frame
-    frame.origin.y=area.minY
-    frame.size.height=area.height
-    self.win.setFrame(frame,display:true,animate:true)
+    guard point.x>16,point.x<size.width-16 else{return event}
+    self.toggleWindowSize()
     return nil
    }
    // Toolbar items may be wrapped in private AppKit views. Treat their whole area as interactive.
-   if self.showing {
-    guard let labels=self.fileLabel.superview?.superview,
-          self.zoomButtons.window != nil,
-          point.x>labels.convert(labels.bounds,to:nil).maxX+6,
-          point.x<self.zoomButtons.convert(self.zoomButtons.bounds,to:nil).minX-6 else{return event}
-   }else if point.x<90{return event}
-   var target=root.hitTest(point)
+   if point.x<90{return event}
+   for item in self.tools.visibleItems ?? [] where item.itemIdentifier.rawValue != "document" {
+    if let control=item.view,control.window===self.win,
+       control.convert(control.bounds,to:nil).insetBy(dx:-4,dy:-4).contains(point){return event}
+   }
+   var target=root.hitTest(root.convert(point,from:nil))
    while let view=target {
-    if view is NSButton || view is NSSegmentedControl || view is NSTextView{return event}
+    if view is NSButton || view is NSSegmentedControl || view is NSTextView || view is NSSearchField{return event}
     target=view.superview
    }
    self.toggleWindowSize()
@@ -644,11 +684,14 @@ final class App: NSObject, NSToolbarDelegate, NSToolbarItemValidation, NSApplica
  var normalFrame:NSRect?
  func toggleWindowSize(){
   guard let area=win.screen?.visibleFrame else{return}
-  if win.frame.equalTo(area),let old=normalFrame {
-   win.setFrame(old,display:true,animate:true);normalFrame=nil
+  let frame=win.frame
+  if abs(frame.minX-area.minX)<3 && abs(frame.maxX-area.maxX)<3 &&
+     abs(frame.minY-area.minY)<3 && abs(frame.maxY-area.maxY)<3 {
+   let old=normalFrame ?? area.insetBy(dx:area.width*0.09,dy:area.height*0.09)
+   win.setFrame(win.constrainFrameRect(old,to:win.screen),display:true);normalFrame=nil
   }else{
-   normalFrame=win.frame
-   win.setFrame(area,display:true,animate:true)
+   normalFrame=frame
+   win.setFrame(area,display:true)
   }
  }
  @objc func command(_ sender:NSMenuItem){
@@ -661,6 +704,7 @@ final class App: NSObject, NSToolbarDelegate, NSToolbarItemValidation, NSApplica
    return
   }
   if k=="closeTab"{closeTab();return}
+  if k=="home"{win.performClose(nil);return}
   if k=="open"{win.makeKeyAndOrderFront(nil)}
   if k=="join" && fileLabel.stringValue.isEmpty {win.makeKeyAndOrderFront(nil);web.evaluateJavaScript("action('join')");return}
   if k=="find"{win.makeFirstResponder(web)}

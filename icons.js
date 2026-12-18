@@ -46,7 +46,21 @@ all('[data-close]').forEach(b=>b.onclick=()=>b.closest('dialog').close())
 function btn(k){return document.querySelector('[data-do="'+k+'"]')}
 function markDirty(state){changed=state;window.webkit?.messageHandlers?.state?.postMessage(state)}
 function origin(p){return docs[p.d]}
-function dims(p){let q=origin(p).pdf.getPage(p.n-1),{width:w,height:h}=q.getCropBox();return (q.getRotation().angle+p.r)%180?{w:h,h:w}:{w,h}}
+function dims(p){
+ const sizes=origin(p).source.sizes,{w,h}=sizes[p.n]||sizes[1]
+ return p.r%180?{w:h,h:w}:{w,h}
+}
+function pageSize(pg){
+ const {width:w,height:h}=pg.getViewport({scale:1})
+ return {w,h}
+}
+async function exportSource(doc){
+ const source=doc.source
+ if(!source.parse)source.parse=source.file.arrayBuffer().then(bytes=>
+  PDF.load(bytes,{updateMetadata:false,parseSpeed:PDFLib.ParseSpeeds.Fastest})
+ ).catch(error=>{source.parse=null;throw error})
+ return source.parse
+}
 function position(el,m){Object.assign(el.style,{left:m.x*100+'%',top:m.y*100+'%',width:m.w*100+'%',height:m.h*100+'%'})}
 let savedPages=[]
 function expectedPages(){
@@ -109,10 +123,12 @@ async function addFiles(files,pos=pages.length){
  try{
  progress('正在打开 '+file.name)
  let raw=await file.arrayBuffer()
- let pdf=await PDF.load(raw,{updateMetadata:false}),view=await pdfjs.getDocument({data:new Uint8Array(raw),isEvalSupported:false,useSystemFonts:true,BinaryDataFactory:LocalPDFData,useWorkerFetch:false}).promise
- if(!view.numPages||view.numPages!==pdf.getPageCount())throw Error()
- let items=pdf.getPages().map((q,i)=>({id:++uid,n:i+1,d:list.length,r:0,marks:[]}))
- list.push({key:++uid,pdf,view,name:file.name,items,txt:new Map()})
+ const source={file:new Blob([raw]),sizes:[]}
+ let view=await pdfjs.getDocument({data:new Uint8Array(raw),isEvalSupported:false,useSystemFonts:true,BinaryDataFactory:LocalPDFData,useWorkerFetch:false}).promise
+ if(!view.numPages)throw Error()
+ source.sizes[1]=pageSize(await view.getPage(1))
+ let items=Array.from({length:view.numPages},(_,i)=>({id:++uid,n:i+1,d:list.length,r:0,marks:[]}))
+ list.push({key:++uid,source,view,name:file.name,items,txt:new Map()})
  extra.push(...items);rememberFile(file)
  }catch(e){console.error(e);errors.push(file.name)}
  }

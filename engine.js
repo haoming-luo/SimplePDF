@@ -51,7 +51,7 @@ actions.rotate=async()=>{
 }
 async function build(list){
  let first=origin(list[0]),full=list.length===first.items.length&&list.every((p,i)=>origin(p)===first&&p.n===i+1)
- let out=full?await PDF.load(await first.pdf.save(),{updateMetadata:false}):await PDF.create(),byDoc=new Map(),copies=new Map()
+ let out=full?await PDF.load(await first.source.file.arrayBuffer(),{updateMetadata:false,parseSpeed:PDFLib.ParseSpeeds.Fastest}):await PDF.create(),byDoc=new Map(),copies=new Map()
  if(!full)list.forEach((p,i)=>{if(!byDoc.has(p.d))byDoc.set(p.d,[]);byDoc.get(p.d).push(i)})
  for(let [d,ids] of byDoc){
  let buckets=[],counts=new Map()
@@ -60,7 +60,7 @@ async function build(list){
  counts.set(n,k+1);(buckets[k]??=[]).push(i)
  }
  for(let batch of buckets){
- let chunk=await out.copyPages(docs[d].pdf,batch.map(i=>list[i].n-1))
+ let chunk=await out.copyPages(await exportSource(docs[d]),batch.map(i=>list[i].n-1))
  chunk.forEach((q,j)=>copies.set(batch[j],q))
  }
  }

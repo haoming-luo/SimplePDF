@@ -221,8 +221,14 @@ dialog .seg button{padding:7px}#shortcuts{margin-top:6px}#shortcuts button{font-
 .numberFields select,.numberFields input{display:block;width:100%;margin-top:6px;height:37px;padding:6px}
 #numberInfo,#tocInfo{color:var(--muted);margin:12px 0 0}
 #removeNumber{color:var(--red)}
-#tocDialog{width:min(570px,94vw)}
-.tocRow{display:grid;grid-template-columns:76px 1fr 85px 32px;gap:8px;align-items:center;margin:7px 0}
+#tocDialog{width:min(670px,94vw)}
+.tocRow{display:grid;grid-template-columns:72px 1fr 82px 116px;gap:8px;align-items:center;margin:7px 0}
+.tocTools{display:flex;gap:1px}
+.tocTools button{padding:5px;color:var(--muted)}
+.tocTools button:first-child{color:#087afe}
+.tocTools button:last-child:hover{color:var(--red)}
+.tocTools button svg{width:18px;height:18px}
+.tocRow:focus-within .tocTools button:not(:disabled){color:#087afe}
 .tocRow>*{min-width:0}
 .tocRow select{width:100%}
 .tocHead{font-size:12px;color:var(--muted)}

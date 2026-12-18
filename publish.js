@@ -113,7 +113,18 @@ async function entriesFor(list){
  entries=byDoc.get(d).get(p.n)
  }
  seen.add(key)
- for(let item of entries||[])rows.push({page:index+1,title:item.title,level:item.level})
+ for(let item of entries||[])rows.push({page:index+1,title:item.title,level:item.level,rank:item.rank,group:item.group})
+ }
+ // Keep each edited outline in the author's order, even for non-monotone destinations.
+ const groups=new Map()
+ for(let [index,row] of rows.entries()){
+  if(!row.group)continue
+  if(!groups.has(row.group))groups.set(row.group,[])
+  groups.get(row.group).push(index)
+ }
+ for(let indices of groups.values()){
+  const sorted=indices.map(i=>rows[i]).sort((a,b)=>a.rank-b.rank)
+  indices.forEach((idx,j)=>rows[idx]=sorted[j])
  }
  let prev=0
  for(let row of rows)prev=row.level=Math.min(row.level,prev+1)
@@ -122,14 +133,37 @@ async function entriesFor(list){
 function addTocRow(page=activeIndices().indexOf(at)+1,title='',level=1){
  const row=document.createElement('div')
  row.className='tocRow'
- row.innerHTML='<input type="number" min="1" aria-label="页码"><input placeholder="输入标题" aria-label="标题"><select aria-label="级别"></select><button title="删除条目">'+icon('x')+'</button>'
- const [num,text,depth,del]=row.children
+ row.innerHTML='<input type="number" min="1" aria-label="页码"><input placeholder="输入标题" aria-label="标题"><select aria-label="级别"></select><div class="tocTools"></div>'
+ const [num,text,depth,tools]=row.children
  num.max=activeIndices().length;num.value=page;text.value=title
  for(let i=1;i<=Math.max(5,level);i++)depth.add(new Option(i+' 级',i))
  depth.value=level
- del.onclick=()=>{row.remove();validateToc()}
+ function button(label,key,fn){
+  let b=document.createElement('button')
+  b.title=label;b.setAttribute('aria-label',label);b.innerHTML=icon(key)
+  b.onclick=fn;tools.append(b)
+ }
+ button('在下方插入','plus',()=>insertToc(row))
+ button('上移','up',()=>moveToc(row,-1))
+ button('下移','down',()=>moveToc(row,1))
+ button('删除条目','x',()=>{row.remove();validateToc()})
  $('tocRows').append(row)
  return text
+}
+function insertToc(row){
+ const [n,,level]=row.children
+ let next=Number(row.nextElementSibling?.firstChild.value)
+ let page=Math.min(activeIndices().length,(+n.value||1)+(next&&next<=+n.value?0:1))
+ const field=addTocRow(page,'',+level.value)
+ row.after(field.parentNode);validateToc();field.focus()
+ field.scrollIntoView({block:'nearest'})
+}
+function moveToc(row,dir){
+ const other=dir<0?row.previousElementSibling:row.nextElementSibling
+ if(!other)return
+ if(dir<0)other.before(row);else other.after(row)
+ row.children[1].focus({preventScroll:true})
+ row.scrollIntoView({block:'nearest'});validateToc()
 }
 function tocValues(){
  return [...$('tocRows').children].map(row=>{
@@ -145,11 +179,15 @@ function validateToc(){
  else if(!r.title)error='请填写第 '+(i+1)+' 行标题'
  if(error)break
  }
- for(let row of rows.sort((a,b)=>a.page-b.page)){
+ for(let row of rows){
  if(!error&&row.level>prev+1)error=prev?'目录不能跳级，请先添加 '+(prev+1)+' 级标题':'第一条目录应为 1 级'
  prev=row.level
  }
- $('tocInfo').textContent=error||(rows.length?'按页码自动排序 · 回车添加下一条':'应用后将清空目录')
+ $('tocInfo').textContent=error||(rows.length?'回车在下方插入 · ⌥ / Alt + ↑ ↓ 移动条目':'应用后将清空目录')
+ for(let el of $('tocRows').children){
+  el.lastChild.children[1].disabled=!el.previousElementSibling
+  el.lastChild.children[2].disabled=!el.nextElementSibling
+ }
  $('applyToc').disabled=!!error
 }
 $('tocRows').oninput=validateToc
@@ -159,10 +197,13 @@ $('addEntry').onclick=()=>{
  validateToc()
 }
 $('tocRows').onkeydown=e=>{
+ if(e.altKey&&!e.isComposing&&['ArrowUp','ArrowDown'].includes(e.key)){
+  e.preventDefault();moveToc(e.target.closest('.tocRow'),e.key==='ArrowUp'?-1:1);return
+ }
  if(e.key==='Enter'&&!e.isComposing&&e.target.tagName==='INPUT'){
  e.preventDefault()
  if(e.target.type==='number')e.target.nextSibling.focus()
- else if(e.target.value.trim())$('addEntry').click()
+ else if(e.target.value.trim())insertToc(e.target.closest('.tocRow'))
  }
 }
 actions.toc=async()=>{
@@ -179,7 +220,8 @@ actions.toc=async()=>{
 $('applyToc').onclick=()=>{
  const order=activeIndices(),next=pages.slice()
  for(let i of order)next[i]={...pages[i],toc:[]}
- for(let r of tocValues())next[order[r.page-1]].toc.push({title:r.title,level:r.level})
+ const group=++uid
+ for(let [rank,r] of tocValues().entries())next[order[r.page-1]].toc.push({title:r.title,level:r.level,rank,group})
  $('tocDialog').close()
  if(!grid){showOutline=true;side=true}
  commit(next,at,docs,grid?[]:selected,'编辑目录')

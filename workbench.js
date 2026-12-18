@@ -52,7 +52,10 @@ function closeSource(i,confirmed=false){
  let reindex=p=>p.d>i?{...p,d:p.d-1}:p
  let files=docs.filter((_,j)=>j!==i).map(d=>({...d,items:d.items.map(reindex)}))
  let next=pages.filter(p=>p.d!==i).map(reindex)
- if(!next.length)return actions.home()
+ if(!next.length){
+  if(native)return window.webkit.messageHandlers.closeWindow.postMessage(true)
+  return actions.home()
+ }
  if(!confirmed&&changed){
  let ids=new Set(docs[i].items.map(p=>p.id))
  let expected=expectedPages().filter(p=>p.key===docs[i].key||(!p.key&&ids.has(p.id)))

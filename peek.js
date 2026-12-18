@@ -17,6 +17,9 @@ async function preview(i){
  try{
  let page=await d.view.getPage(p.n)
  if(!tile.isConnected||!peek.open)return
+ if(!d.source.sizes[p.n]){d.source.sizes[p.n]=pageSize(page);updatePageGeometry(d,p.n)}
+ ;({w,h}=dims(p));s=Math.min((innerHeight*.92-86)/h,(innerWidth*.93-36)/w)
+ tile.style.width=w*s+'px';tile.style.height=h*s+'px'
  let viewport=page.getViewport({scale:Math.min(s*2,3200/Math.max(w,h)),rotation:page.rotate+p.r})
  let c=document.createElement('canvas');c.width=viewport.width;c.height=viewport.height
  previewTask=page.render({canvasContext:c.getContext('2d'),viewport})

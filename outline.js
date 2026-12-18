@@ -13,19 +13,18 @@ async function updateOutline(){
  let file=document.createElement('button')
  file.textContent=d.name;file.className='file';file.onclick=()=>{saveLocation();goto(first)};box.append(file)
  if(pages.some(p=>p.d===idx&&p.toc!==undefined)){
- let found=false
- pages.forEach((p,i)=>{
- if(p.d!==idx)return
- for(let item of p.toc||[]){
- found=true
+ const indices=pages.flatMap((p,i)=>p.d===idx?[i]:[])
+ const rows=await entriesFor(indices.map(i=>pages[i]))
+ if(request!==outlineRevision)return
+ for(let item of rows){
+ const i=indices[item.page-1]
  let entry=document.createElement('button')
  entry.textContent=item.title
  entry.style.paddingLeft=10+12*Math.min(item.level-1,5)+'px'
  entry.onclick=()=>{saveLocation();goto(i);all('#outline button').forEach(b=>b.classList.toggle('current',b===entry))}
  box.append(entry)
  }
- })
- if(!found)box.append('暂无目录')
+ if(!rows.length)box.append('暂无目录')
  continue
  }
  let items=[]
