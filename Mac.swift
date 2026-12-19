@@ -12,6 +12,13 @@ final class PDFViewBrowser:WKWebView {
   return super.performDragOperation(sender)
  }
 }
+// Let the toolbar handle window gestures over passive document metadata.
+final class DocumentTitleRow:NSStackView {
+ override func hitTest(_ point:NSPoint)->NSView?{
+  let hit=super.hitTest(point)
+  return hit is TabCloseButton ? hit:nil
+ }
+}
 final class DocumentLabel:NSTextField {
  private var area:NSTrackingArea?
  private var delayed:DispatchWorkItem?
@@ -149,7 +156,7 @@ final class App: NSObject, NSToolbarDelegate, NSToolbarItemValidation, NSApplica
    badge.imageScaling = .scaleProportionallyUpOrDown
    badge.widthAnchor.constraint(equalToConstant:28).isActive=true
    badge.heightAnchor.constraint(equalToConstant:28).isActive=true
-   let row=NSStackView(views:[badge,labels,close]);row.spacing=6
+   let row=DocumentTitleRow(views:[badge,labels,close]);row.spacing=6
    item.label="当前文件";item.view=row;item.visibilityPriority = .high
   }else if id.rawValue=="zoomGroup" {
    zoomButtons.segmentCount=3;zoomButtons.trackingMode = .momentary
@@ -612,20 +619,30 @@ final class App: NSObject, NSToolbarDelegate, NSToolbarItemValidation, NSApplica
      _=try await view.callAsyncJavaScript("let d=await PDFLib.PDFDocument.create();d.addPage().drawText('test test');await addFiles([new File([await d.save()],'QA.pdf')])",arguments:[:],in:nil,contentWorld:.page)
      try await Task.sleep(nanoseconds:400000000)
      let initial=self.win.frame
-     let point=NSPoint(x:initial.width*0.4,y:initial.height-2)
-     let click=NSEvent.mouseEvent(with:.leftMouseDown,location:point,modifierFlags:[],timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:self.win.windowNumber,context:nil,eventNumber:1,clickCount:2,pressure:1)!
-     NSApp.sendEvent(click)
-     try await Task.sleep(nanoseconds:550000000)
+     @MainActor func doubleClickTitle(_ edge:Bool=false) async throws {
+      let y=self.win.frame.height-(edge ? 2:16)
+      let point=NSPoint(x:edge ? 510:150,y:y)
+      let now=ProcessInfo.processInfo.systemUptime
+      @MainActor func event(_ type:NSEvent.EventType)->NSEvent{
+       NSEvent.mouseEvent(with:type,location:point,modifierFlags:[],timestamp:now,windowNumber:self.win.windowNumber,context:nil,eventNumber:1,clickCount:2,pressure:1)!
+      }
+      NSApp.postEvent(event(.leftMouseUp),atStart:true)
+      NSApp.sendEvent(event(.leftMouseDown))
+      try await Task.sleep(nanoseconds:650000000)
+     }
+     try await doubleClickTitle(true)
+     let tall=self.win.frame,screenArea=self.win.screen!.visibleFrame
+     print("edge",initial,tall,screenArea)
+     guard tall.minY==screenArea.minY,tall.maxY==screenArea.maxY,tall.width==initial.width,tall.minX==initial.minX else{exit(13)}
+     try await doubleClickTitle(true)
+     guard self.win.frame==initial else{exit(14)}
+     try await doubleClickTitle()
      let full=self.win.frame
-     print("window",full,"available",self.win.screen!.visibleFrame)
-     let area=self.win.screen!.visibleFrame
-     print("before",initial)
-     guard full.minX==area.minX,full.width==area.width,full.minY==area.minY,
-           full.maxY==area.maxY,!self.win.styleMask.contains(.fullScreen) else {exit(6)}
-     let restore=NSEvent.mouseEvent(with:.leftMouseDown,location:NSPoint(x:150,y:full.height-20),modifierFlags:[],timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:self.win.windowNumber,context:nil,eventNumber:2,clickCount:2,pressure:1)!
-     NSApp.sendEvent(restore)
+     print("before",initial,"after",full,"available",self.win.screen!.visibleFrame)
+     guard full != initial,!self.win.styleMask.contains(.fullScreen) else{exit(6)}
+     try await doubleClickTitle()
      guard self.win.frame.equalTo(initial) else{print("restore failed",self.win.frame);exit(12)}
-     self.toggleWindowSize()
+     try await doubleClickTitle()
      _=try await view.evaluateJavaScript("actions.focus()")
      try await Task.sleep(nanoseconds:400000000)
      let gap=try await view.evaluateJavaScript("innerHeight-reader.getBoundingClientRect().bottom")
@@ -716,35 +733,30 @@ final class App: NSObject, NSToolbarDelegate, NSToolbarItemValidation, NSApplica
    if !event.isARepeat {self.closeTab()}
    return nil
   }
-  NSEvent.addLocalMonitorForEvents(matching:[.leftMouseDown,.otherMouseUp]){[weak self] event in
-   guard let self,event.window===self.win,self.win.attachedSheet==nil else{return event}
-   let point=event.locationInWindow
-   if event.type == .otherMouseUp {
-    if event.buttonNumber==2,self.fileLabel.window != nil,let row=self.fileLabel.superview,
-       row.bounds.contains(row.convert(point,from:nil)){self.closeTab();return nil}
-    return event
+  // AppKit owns title-bar gestures. Only extend the top resize edge
+  // symmetrically, preserving horizontal position and width.
+  NSEvent.addLocalMonitorForEvents(matching:.leftMouseDown){[weak self] event in
+   guard let self,event.window===self.win,event.clickCount==2,
+         self.win.attachedSheet==nil,!self.win.styleMask.contains(.fullScreen),
+         event.modifierFlags.intersection([.control,.command,.option,.shift]).isEmpty,
+         let screen=self.win.screen else{return event}
+   let p=event.locationInWindow,f=self.win.frame,area=screen.visibleFrame
+   guard p.y>=f.height-4,p.y<=f.height+4,p.x>16,p.x<f.width-16 else{return event}
+   if abs(f.minY-area.minY)<1 && abs(f.maxY-area.maxY)<1 {
+    guard let old=self.verticalRestore,old.screen==screen,old.frame.width==f.width else{return event}
+    self.win.setFrame(NSMakeRect(f.minX,old.frame.minY,f.width,old.frame.height),display:true)
+    self.verticalRestore=nil
+   }else{
+    self.verticalRestore=(screen,f)
+    self.win.setFrame(NSMakeRect(f.minX,area.minY,f.width,area.height),display:true)
    }
-   guard event.clickCount==2,point.y>=self.win.contentLayoutRect.maxY,
-         !self.win.styleMask.contains(.fullScreen),let root=self.win.contentView?.superview else{return event}
-   let size=self.win.frame.size
-   if point.y >= size.height-7 {
-    // Leave diagonal resizing to AppKit at both corners.
-    guard point.x>16,point.x<size.width-16 else{return event}
-    self.toggleWindowSize()
-    return nil
-   }
-   // Toolbar items may be wrapped in private AppKit views. Treat their whole area as interactive.
-   if point.x<90{return event}
-   for item in self.tools.visibleItems ?? [] where item.itemIdentifier.rawValue != "document" {
-    if let control=item.view,control.window===self.win,
-       control.convert(control.bounds,to:nil).insetBy(dx:-4,dy:-4).contains(point){return event}
-   }
-   var target=root.hitTest(root.convert(point,from:nil))
-   while let view=target {
-    if view is NSButton || view is NSSegmentedControl || view is NSTextView || view is NSSearchField{return event}
-    target=view.superview
-   }
-   self.toggleWindowSize()
+   return nil
+  }
+  NSEvent.addLocalMonitorForEvents(matching:.otherMouseUp){[weak self] event in
+   guard let self,event.window===self.win,self.win.attachedSheet==nil,
+         event.buttonNumber==2,self.fileLabel.window != nil,let row=self.fileLabel.superview,
+         row.bounds.contains(row.convert(event.locationInWindow,from:nil)) else{return event}
+   self.closeTab()
    return nil
   }
   let url=Bundle.main.url(forResource:"Yeflo",withExtension:"html")!
@@ -752,19 +764,7 @@ final class App: NSObject, NSToolbarDelegate, NSToolbarItemValidation, NSApplica
   win.delegate=self;win.center();NSApp.activate(ignoringOtherApps:true)
   if checking || testing{DispatchQueue.main.asyncAfter(deadline:.now()+25){exit(4)}}
  }
- var normalFrame:NSRect?
- func toggleWindowSize(){
-  guard let area=win.screen?.visibleFrame else{return}
-  let frame=win.frame
-  if abs(frame.minX-area.minX)<3 && abs(frame.maxX-area.maxX)<3 &&
-     abs(frame.minY-area.minY)<3 && abs(frame.maxY-area.maxY)<3 {
-   let old=normalFrame ?? area.insetBy(dx:area.width*0.09,dy:area.height*0.09)
-   win.setFrame(win.constrainFrameRect(old,to:win.screen),display:true);normalFrame=nil
-  }else{
-   normalFrame=frame
-   win.setFrame(area,display:true)
-  }
- }
+ var verticalRestore:(screen:NSScreen,frame:NSRect)?
  var checkingUpdate=false
  @objc func validateMenuItem(_ item:NSMenuItem)->Bool{
   return (item.representedObject as? String) != "checkUpdate" || !checkingUpdate

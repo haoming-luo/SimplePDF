@@ -7,6 +7,8 @@
 
 **阅读时，留给内容更多空间。** 选中文字就能高亮。遇到扫描件，Yeflo 会在本机识别文字，方便搜索和复制。
 
+**从论文里复制一段话。** 在双栏页面中沿一栏拖选，复制时自动合并行尾换行。简单符号和不等式（如 σ、κ、ZT > 1）可保留为文字。复杂公式可随正文以图片粘贴到支持富文本的应用，纯文本中则显示「[公式]」。
+
 **把表格直接粘进 Word。** 在格子里拖动选文字，跨格拖动选表格。遇到跨页长表，点「续表」预览，修正单元格后再复制，粘贴后仍能编辑。
 
 **整理时，像摆弄纸张一样。** 拖入几份 PDF，挑出需要的页，拖到喜欢的顺序，存成一份新文件。
@@ -19,12 +21,13 @@
 
 ### 下载
 
-从 [GitHub Releases](https://github.com/haoming-luo/Yeflo/releases/latest) 下载对应的文件，解压后即可使用：
+桌面版下载后解压即可使用。无需安装也可以选择单文件 HTML 版，用浏览器打开，断网也能用。
 
 | 平台 | 文件 |
 | --- | --- |
-| macOS · Apple 芯片与 Intel | `Yeflo-macOS-universal.zip` |
-| Windows · x64 | `Yeflo-Windows-x64.zip` |
-| Linux · x64 | `Yeflo-Linux-x64.tar.gz` |
+| macOS · Apple 芯片与 Intel | [Yeflo-macOS-universal.zip](https://github.com/haoming-luo/Yeflo/releases/latest/download/Yeflo-macOS-universal.zip) |
+| Windows · x64 | [Yeflo-Windows-x64.zip](https://github.com/haoming-luo/Yeflo/releases/latest/download/Yeflo-Windows-x64.zip) |
+| Linux · x64 | [Yeflo-Linux-x64.tar.gz](https://github.com/haoming-luo/Yeflo/releases/latest/download/Yeflo-Linux-x64.tar.gz) |
+| 浏览器 · 单文件 | [Yeflo.html](https://github.com/haoming-luo/Yeflo/releases/latest/download/Yeflo.html) |
 
 PDF 和识别结果都留在本机。桌面版可通过「检查更新」访问 GitHub 查看新版本。

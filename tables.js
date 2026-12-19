@@ -113,11 +113,11 @@ const liveTables=(()=>{
   const b=sheet.getBoundingClientRect(),k=1000/b.width
   return {x:(e.clientX-b.left)*k,y:(e.clientY-b.top)*k}
  }
- function locate(sheet,e){
+ function locate(sheet,e,explicit=false){
   let info=analyze(sheet)
   if(!info)return
   let {x,y}=point(sheet,e),t=info.tables.find(t=>geo.inside(t,x,y))
-  if(t)return {t,sheet,cell:t.map[geo.index(t.ys,y)][geo.index(t.xs,x)]}
+  if(t&&(explicit||t.kind!=='aligned'))return {t,sheet,cell:t.map[geo.index(t.ys,y)][geo.index(t.xs,x)]}
  }
  function nodes(sheet,e){
   let cell=locate(sheet,e)?.cell
@@ -150,7 +150,7 @@ const liveTables=(()=>{
   hoverTimer=setTimeout(()=>{
    hoverTimer=0
    if(!last?.sheet.isConnected||dragging||activeTable||boxMode||tool||fastScroll)return
-   let hit=locate(last.sheet,last)
+   let hit=locate(last.sheet,last,true)
    if(hit&&hit.t.cells.some(c=>c.text)){
     over=hit;position()
    }else if(over){
@@ -178,23 +178,58 @@ const liveTables=(()=>{
   const range=transfer.range(t,a,b),{left,right,top,bottom}=range
   const full=left===0&&top===0&&right===t.cols&&bottom===t.rows
   activeTable={sheet,t,range,full}
+  if(t.cells.some(c=>c.formula))activeTable.rendering=renderMath(sheet,t).catch(()=>{})
   shade(sheet,t.xs[left],t.ys[top],t.xs[right],t.ys[bottom])
   $('tableSize').textContent=(bottom-top)+' × '+(right-left)
   $('tableMore').hidden=true
   $('tableAll').hidden=full
   if(!quiet){
    reader.focus({preventScroll:true});position()
-   if(full)continuations(activeTable)
+   if(full&&!activeTable.rendering)continuations(activeTable)
   }
  }
+ async function renderMath(sheet,t){
+  const p=sheet.item,pg=await origin(p).view.getPage(p.n)
+  const rotation=(pg.rotate+p.r)%360
+  const width=pg.getViewport({scale:1,rotation}).width
+  const s=Math.min(4,Math.sqrt(6000000/((t.xs.at(-1)-t.xs[0])*(t.ys.at(-1)-t.ys[0]))))
+  const canvas=document.createElement('canvas')
+  canvas.width=Math.ceil((t.xs.at(-1)-t.xs[0])*s)
+  canvas.height=Math.ceil((t.ys.at(-1)-t.ys[0])*s)
+  const viewport=pg.getViewport({scale:s*1000/width,rotation,offsetX:-t.xs[0]*s,offsetY:-t.ys[0]*s})
+  await pg.render({canvasContext:canvas.getContext('2d'),viewport,intent:'print'}).promise
+  for(let cell of t.cells)if(cell.formula)cropMath(cell,canvas,s,t.xs[0],t.ys[0])
+  canvas.width=0
+ }
+ function cropMath(cell,src,s,ox=0,oy=0){
+   const {x,r,y,b}=cell.formula,c=document.createElement('canvas')
+   c.width=Math.ceil((r-x)*s)+2;c.height=Math.ceil((b-y)*s)+2
+   const ctx=c.getContext('2d')
+   ctx.fillStyle='white';ctx.fillRect(0,0,c.width,c.height)
+   ctx.drawImage(src,-Math.round((x-ox)*s)+1,-Math.round((y-oy)*s)+1)
+   cell.image=c.toDataURL('image/png')
+   cell.imageWidth=Math.round((r-x)*.72)
+ }
  function data(state){
-  let {t,range}=state
-  return {rows:transfer.slice(t,range),widths:t.xs.slice(range.left,range.right).map((x,i)=>t.xs[range.left+i+1]-x)}
+  let {t,range,sheet}=state
+  for(const cell of t.cells){
+   if(!cell.formula||cell.image)continue
+   const src=sheet.querySelector(':scope > canvas'),s=src.width/1000
+   cropMath(cell,src,s)
+  }
+  const payload={rows:transfer.slice(t,range),widths:t.xs.slice(range.left,range.right).map((x,i)=>t.xs[range.left+i+1]-x)}
+  if(state.rendering)payload.ready=state.rendering.then(()=>{
+   payload.rows.forEach((row,i)=>row.forEach((c,j)=>{
+    if(c?.image)c.image=t.map[range.top+i][range.left+j].image
+   }))
+  })
+  return payload
  }
  async function send(payload){
   if(busyCopy)return
   busyCopy=true
   try{
+   if(payload.ready)await payload.ready
    await transfer.copy(transfer.formats(payload.rows,payload.widths))
    warn('已复制表格 · '+payload.rows.length+' 行 × '+payload.widths.length+' 列')
    if(dialog.open)dialog.close()
@@ -296,7 +331,7 @@ const liveTables=(()=>{
  reader.addEventListener('pointerup',e=>move(e,true),true)
  reader.addEventListener('pointercancel',clear)
  function menu(e,sheet){
-  let hit=locate(sheet,e),items=[]
+  let hit=locate(sheet,e,true),items=[]
   if(hit?.t.cells.some(c=>c.text)){
    if(activeTable?.t===hit.t&&!activeTable.full)items.push(['复制所选单元格',copy])
    if(activeTable?.t!==hit.t&&activeTable)clear()
@@ -307,6 +342,7 @@ const liveTables=(()=>{
  }
  // Continuation probes are limited to this document, not other open tabs.
  function matches(a,b){
+  if(b.cells.some(c=>c.formula)||a.cells.some(c=>c.formula))return false
   if(a.cols!==b.cols||a.kind!==b.kind)return false
   const shift=b.xs[0]-a.xs[0]
   if(Math.abs(shift)>55||a.xs.some((x,i)=>Math.abs(x+shift-b.xs[i])>15))return false
@@ -389,7 +425,7 @@ const liveTables=(()=>{
   $('tableJoinRow').textContent=local?'向下合并':'合并下一行'
   $('tableSplit').textContent=local?'拆开单元格':'在光标处分列'
   function update(){
-   $('tableNote').textContent=(more?'第 '+(parts[0].index+1)+'–'+(parts.at(-1).index+1)+' 页 · ':'')+payload.rows.length+' 行 × '+payload.widths.length+' 列 · 点击单元格可修正内容'
+   $('tableNote').textContent=(more?'第 '+(parts[0].index+1)+'–'+(parts.at(-1).index+1)+' 页 · ':'')+payload.rows.length+' 行 × '+payload.widths.length+' 列 · '+(hasMath?'公式保留原图，文字可编辑':'点击单元格可修正内容')
    $('tableJoin').disabled=!body.contains(document.activeElement)||col>=payload.widths.length-1
    $('tableJoinRow').disabled=!body.contains(document.activeElement)||row>=payload.rows.length-1
    $('tableUndo').disabled=!stack.length
@@ -402,6 +438,8 @@ const liveTables=(()=>{
    }
   }
   let body=$('tableResult')
+  const hasMath=payload.rows.some(r=>r.some(c=>c?.image))
+  adjust.hidden=hasMath
   function render(){
   body.replaceChildren()
   for(let [i,items] of payload.rows.entries()){
@@ -411,6 +449,14 @@ const liveTables=(()=>{
     let td=tr.insertCell()
     td.colSpan=c.cs;td.rowSpan=c.rs;td.contentEditable='plaintext-only'
     td.spellcheck=false;td.textContent=c.text
+    if(c.image){
+     td.contentEditable='false'
+     const img=new Image()
+     img.src=c.image;img.width=Math.round(c.imageWidth*1.4);img.alt='公式'
+     payload.ready?.then(()=>{if(img.isConnected)img.src=c.image})
+     img.style.cssText='max-width:100%;height:auto;display:block;margin:auto'
+     td.replaceChildren(img)
+    }
     td.onfocus=()=>{row=i;col=j;update()}
     td.oninput=()=>c.text=td.innerText
    }

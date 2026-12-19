@@ -53,8 +53,9 @@ self.onmessage=async({data:{width,height,pixels}})=>{
    const test=await read(name,h)
    if(!test.text.trim())continue
    if(name==='jpn'&&!/[\u3040-\u30ff]/.test(test.text)||name==='kor'&&!/\p{Script=Hangul}/u.test(test.text))continue
-   const traditional=name==='chi_tra'&&(test.text.match(/[體與熱為學國電壓應導溫實驗機術變關發動計數據圖線應過濟認識裡後這時間長類強論測]/g)||[]).length>=2
-   if(test.score>probe.score+3||traditional&&test.score>=probe.score-4){probe=test;lang=name}
+   // Both Chinese models output their own script even on the same glyphs.
+   // Switch only on a clear confidence gain, never on the output script.
+   if(test.score>probe.score+(name==='chi_tra'?6:3)){probe=test;lang=name}
    if(lang!=='chi_sim'&&probe.score>88)break
   }
  }

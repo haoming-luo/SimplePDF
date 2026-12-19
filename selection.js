@@ -28,7 +28,154 @@ window.addEventListener('keydown',e=>{
  let k=keys[e.key.toLowerCase()]
  if(k){e.preventDefault();e.stopImmediatePropagation();if(grid)actions.read();action(k)}
 },true)
+function indexTextRuns(txt,divs,items,pg,v){
+ const greek='ΓΔΘΛΞΠΣΥΦΨΩαβγδεζηθικλμνξπρστυϕχψω'
+ let i=0
+ for(const span of divs){
+  if(!span.textContent)continue
+  const item=items[i++]
+  if(!item||item.str!==span.textContent||Math.abs(item.transform[1])>.001)continue
+  const name=pg.commonObjs.has(item.fontName)?pg.commonObjs.get(item.fontName)?.name||'':''
+  const math=/(?:^|\+)(?:CMMI|CMSY|CMEX|CMR\d|MS[AB]M)|Math|Symbol/i.test(name)||/^[ℏ∂∇∫√∑]$/u.test(item.str)
+  const [x,y]=v.convertToViewportPoint(item.transform[4],item.transform[5])
+  const width=item.width*v.scale,h=item.height*v.scale
+  if(!width||!h)continue
+  const text=/CMMI/i.test(name)?item.str.replace(/[\x00-\x1f]/g,c=>greek[c.charCodeAt(0)]||c):item.str
+  span.pdfRun={x,y,width,h,math,text}
+  if(math)txt.hasMath=true
+ }
+ // Attach floating accents to the math base below them, never to an
+ // overlapping line of prose. Keep actual glyph bounds for the crop.
+ if(txt.hasMath){
+  const math=divs.map(s=>s.pdfRun).filter(r=>r?.math).sort((a,b)=>a.y-b.y)
+  for(let i=0;i<math.length;i++){
+   const r=math[i]
+   if(r.text.length>2)continue
+   for(let j=i+1;j<math.length;j++){
+    const base=math[j],dy=base.y-r.y
+    if(dy>1.6*r.h)break
+    if(dy<.4*r.h||dy>base.h||base.h<r.h*1.12)continue
+    if(Math.min(r.x+r.width,base.x+base.width)-Math.max(r.x,base.x)>.45*r.width){
+     r.baseline=base.y;break
+    }
+   }
+  }
+ }
+}
+function visualSelection(d,end){
+ const el=d.sheet,txt=el.querySelector('.txt')
+ if(!txt||d.cell)return
+ const a=d.start.node.parentNode.pdfRun,b=end.node.parentNode.pdfRun
+ if(!a||!b)return
+ const rect=el.getBoundingClientRect()
+ let start=d.start,stop=end,first=a,last=b
+ const h=Math.max(a.h,b.h)
+ // Preserve document reading order when the endpoints span both columns.
+ if((a.x+a.width<=rect.width*.5&&b.x>=rect.width*.5||b.x+b.width<=rect.width*.5&&a.x>=rect.width*.5)&&
+    d.layout?.runs.some(r=>r.x>=rect.width*.5&&r.end-r.x>rect.width*.25)&&
+    d.layout.runs.some(r=>r.end<=rect.width*.5&&r.end-r.x>rect.width*.25))return
+ if(a===b?start.offset>stop.offset:a.y>b.y+h*.5||Math.abs(a.y-b.y)<=h*.5&&a.x>b.x){
+  first=b;last=a;start=end;stop=d.start
+ }
+ const left=start.position??first.x,right=stop.position??last.x+last.width
+ const runs=[]
+ const sameSide=first.x+first.width<=rect.width*.5&&last.x+last.width<=rect.width*.5?1:
+  first.x>=rect.width*.5&&last.x>=rect.width*.5?-1:0
+ const twoColumns=sameSide&&d.layout?.runs.filter(r=>Math.abs(r.y-first.y)<h*10&&r.x>=rect.width*.5&&r.x<rect.width*.56&&r.end-r.x>rect.width*.22).length>=3&&
+  d.layout.runs.filter(r=>Math.abs(r.y-first.y)<h*10&&r.end<=rect.width*.5&&r.end>rect.width*.44&&r.end-r.x>rect.width*.22).length>=3
+ const spans=d.spans??=Array.from(txt.querySelectorAll('span'))
+ for(const span of spans){
+  const r=span.pdfRun
+  if(twoColumns&&r&&(sameSide===1?r.x>=rect.width*.5:r.x+r.width<=rect.width*.5))continue
+  if(!r||!r.text.trim()||span.classList.contains('outsideColumn'))continue
+  const y=r.baseline??r.y
+  if(y<first.y-h*.51||y>last.y+h*.51)continue
+  if(Math.abs(y-first.y)<h*.51&&r.x+r.width<=left+.1||Math.abs(y-last.y)<h*.51&&r.x>=right-.1)continue
+  const i=span===start.node.parentNode?start.offset:0,j=span===stop.node.parentNode?stop.offset:r.text.length
+  if(j<=i)continue
+  runs.push({...r,x:r===first?left:r.x,end:r===last?right:r.x+r.width,text:r.text.slice(i,j)})
+ }
+ const rows=[]
+ for(const r of runs.sort((a,b)=>Number(a.math)-Number(b.math)||a.y-b.y)){
+  const y=r.baseline??r.y
+  let row=rows.find(l=>Math.abs(y-l.y)<h*.6)
+  if(!row)rows.push(row={y,runs:[]})
+  row.runs.push(r)
+ }
+ const lines=[],images=[]
+ for(const row of rows.sort((a,b)=>a.y-b.y)){
+  const list=row.runs.sort((a,b)=>a.x-b.x)
+  // A typesetter may use a text font for a base inside a fraction.
+  for(let i=1;i<list.length-1;i++){
+   const g=list[i],prev=list[i-1],next=list[i+1]
+   if(!g.math&&g.text.length===1&&prev.math&&next.math&&Math.abs(g.y-row.y)>.24*h&&
+      g.x-prev.end<h*.85&&next.x-g.end<h*.55)g.math=true
+  }
+  let text='',edge=-Infinity
+  for(let i=0;i<list.length;i++){
+   const r=list[i]
+   if(text&&r.x-edge>h*.13)text+=' '
+   if(!r.math){text+=r.text;edge=r.end;continue}
+   let group=[r]
+   let groupEnd=r.end
+   while(list[i+1]?.math&&list[i+1].x-groupEnd<h*.85){
+    group.push(list[++i]);groupEnd=Math.max(groupEnd,list[i].end)
+   }
+   edge=Math.max(...group.map(g=>g.end))
+   const raw=group.map(g=>g.text).join('')
+   if(/[\x00-\x1f∫√∑]/.test(raw)||group.some(g=>Math.abs(g.y-r.y)>.22*h)){
+    const top=Math.min(...group.map(g=>g.y-g.h*.88)),bottom=Math.max(...group.map(g=>g.y+g.h*.24))
+    const key='\uFFFC'+images.length+'\uFFFC'
+    images.push({key,el,x:r.x-1,y:top,w:edge-r.x+2,h:bottom-top})
+    text+=key
+   }else text+=raw.replace(/\s*(<=|>=|[=<>≤≥≈≠])\s*/gu,' $1 ').trim()
+  }
+  const l=rect.left+list[0].x,t=rect.top+row.y-h*.85,w=rect.left+Math.max(...list.map(g=>g.end))-l
+  const rects=[new DOMRect(l,t,w,h*1.08)]
+  for(const g of list){
+   if(!g.math)continue
+   const top=rect.top+g.y-g.h*.88,bottom=rect.top+g.y+g.h*.24
+   if(top<t||bottom>t+h*1.08)rects.push(new DOMRect(rect.left+g.x,top,g.end-g.x,bottom-top))
+  }
+  lines.push({sheet:el,text,top:t,left:l,right:l+w,height:h,rects})
+ }
+ return {lines,images}
+}
+let visual
+function clearVisual(){
+ if(!visual)return
+ visual.layer.remove();visual.el.classList.remove('visualSelection');visual=null
+}
+function paintSelection(d,end){
+ clearVisual()
+ const el=d.sheet,sel=getSelection()
+ if(sel.isCollapsed||!el.contains(end.node))return
+ const result=visualSelection(d,end)||{lines:selectedLines(),images:[]}
+ if(!result.lines.length)return
+ const layer=document.createElement('div'),box=el.getBoundingClientRect()
+ layer.className='selectionPaint'
+ for(const line of result.lines){
+  let rects=[]
+  for(const q of line.rects){
+   const last=rects.at(-1)
+   if(last&&q.left-last.right<line.height*1.35&&q.left>=last.left&&Math.abs(q.top-last.top)<1)last.right=Math.max(last.right,q.right)
+   else rects.push({left:q.left,right:q.right,top:q.top,height:q.height})
+  }
+  for(const r of rects){
+   const bar=document.createElement('i')
+   bar.style.cssText='left:'+(r.left-box.left)+'px;top:'+(r.top-box.top)+'px;width:'+(r.right-r.left)+'px;height:'+r.height+'px'
+   layer.append(bar)
+  }
+ }
+ el.classList.add('visualSelection');el.append(layer)
+ visual={...result,layer,el,anchor:sel.anchorNode,focus:sel.focusNode,a:sel.anchorOffset,b:sel.focusOffset}
+}
+document.addEventListener('selectionchange',()=>{
+ const s=getSelection()
+ if(visual&&(s.isCollapsed||visual.anchor!==s.anchorNode||visual.focus!==s.focusNode||visual.a!==s.anchorOffset||visual.b!==s.focusOffset))clearVisual()
+})
 function selectedLines(){
+ if(visual&&visual.el.isConnected&&!getSelection().isCollapsed)return visual.lines
  let sel=getSelection()
  if(!sel.rangeCount||sel.isCollapsed||!reader.contains(sel.anchorNode)||!reader.contains(sel.focusNode))return []
  let range=sel.getRangeAt(0),lines=[]
@@ -88,7 +235,8 @@ function paragraphText(lines){
  let fontChange=prev.height/line.height>1.22||line.height/prev.height>1.22
  let endList=listStart(prev.text)&&shift<-.15*h&&shift>-1.6*h&&edge-prev.right>.8*h
  let newPara=same&&(endList||fontChange||stop&&(short||indent>1.2*h&&shift>.8*h)||short&&shift<-.85*h&&!listStart(prev.text))
- if(list)out+='\n'
+ if(str.startsWith('\uFFFC')&&!stop)out+=' '
+ else if(list)out+='\n'
  else if(section)out+='\n\n'
  else if(newPara)out+='\n'
  else if(/[a-z]{3,}-$/.test(out)&&/^[a-z]/.test(str))out=out.slice(0,-1)
@@ -102,7 +250,20 @@ document.addEventListener('copy',e=>{
  if(!e.clipboardData||e.target.closest?.('textarea,input,[contenteditable]')||grid)return
  let text=paragraphText(selectedLines())
  if(!text)return
- e.preventDefault();e.clipboardData.setData('text/plain',text)
+ e.preventDefault()
+ if(visual?.images.length){
+  let html=text.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('\n','<br>')
+  for(const f of visual.images){
+   const src=f.el.querySelector(':scope > canvas'),scale=src.width/f.el.getBoundingClientRect().width
+   const c=document.createElement('canvas')
+   c.width=Math.ceil(f.w*scale);c.height=Math.ceil(f.h*scale)
+   c.getContext('2d').drawImage(src,-Math.floor(f.x*scale),-Math.floor(f.y*scale))
+   html=html.replace(f.key,'<img src="'+c.toDataURL()+'" width="'+Math.round(f.w*16/visual.lines[0].height)+'" style="vertical-align:middle" alt="公式">')
+   text=text.replace(f.key,'[公式]')
+  }
+  e.clipboardData.setData('text/html',html)
+ }
+ e.clipboardData.setData('text/plain',text)
 })
 function highlightSelection(){
  let lines=selectedLines()

@@ -10,6 +10,44 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict')
  p.on('console',m=>{if(m.type()==='warning')console.log(m.text().slice(0,160))})
  await p.goto('file://'+process.cwd()+'/dist/Yeflo.html')
  const ev=f=>p.evaluate(f)
+ for(const cols of [2,3,4]){
+  const shape=await p.evaluate(cols=>{
+   const canvas=document.createElement('canvas')
+   canvas.width=1000;canvas.height=540
+   const ctx=canvas.getContext('2d'),words=[],hs=[],vs=[]
+   ctx.font='16px Arial'
+   for(const p of [30,70,270]){
+    hs.push({p,a:80,b:920});ctx.fillRect(80,p,840,1)
+   }
+   for(let i=0;i<cols;i++){
+    const x=80+840*(i+.5)/cols
+    if(i&&cols!==3){
+     const p=80+840*i/cols
+     vs.push({p,a:30,b:270});ctx.fillRect(p,30,1,240)
+    }
+    for(const y of [50,110,175,240]){
+     const text=y===50?'Title':'x = a/b'
+     words.push({text,x:x-26,r:x+26,y,h:16})
+     ctx.fillText(text,x-26,y+5)
+     if(y>50)hs.push({p:y,a:x+4,b:x+24})
+    }
+   }
+   const t=tableGeometry.detect(canvas,words,{hs,vs})[0]
+   return [t.rows,t.cols,t.cells.filter(c=>c.formula).length]
+  },cols)
+  assert.deepEqual(shape,[4,cols,3*cols])
+ }
+ for(const text of ['高温材料的有限元素分析与热传导研究','高溫材料的有限元素分析與熱傳導研究']){
+  const result=await p.evaluate(async text=>{
+   const canvas=document.createElement('canvas')
+   canvas.width=1500;canvas.height=300
+   const ctx=canvas.getContext('2d')
+   ctx.fillStyle='white';ctx.fillRect(0,0,1500,300)
+   ctx.font='44px Arial';ctx.fillStyle='black';ctx.fillText(text,35,150)
+   return (await offlineOCR(canvas)).map(r=>r.text).join('')
+  },text)
+  assert.equal(result,text)
+ }
  await ev(async()=>{
   let calls=0,finish
   window.yefloUpdate=()=>new Promise(resolve=>{calls++;finish=resolve})

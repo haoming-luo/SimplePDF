@@ -364,6 +364,84 @@ const tableGeometry=(()=>{
   return forms.concat(fallback.filter(t=>!forms.some(f=>Math.min(f.ys.at(-1),t.ys.at(-1))-Math.max(f.ys[0],t.ys[0])>6)))
    .sort((a,b)=>a.ys[0]-b.ys[0])
  }
+ // A typeset equation can occupy several text baselines. Use ink-free
+ // gutters to separate records without treating fraction bars as cell edges.
+ function scientific(canvas,words,extra){
+  if(!extra?.hs.length||!words.length)return []
+  const lines=[]
+  for(const g of group(extra.hs,l=>l.p,2)){
+   for(const l of g.sort((a,b)=>a.a-b.a)){
+    const last=lines.at(-1)
+    if(last&&Math.abs(l.p-last.p)<2&&l.a<=last.b+3)last.b=Math.max(last.b,l.b)
+    else lines.push({...l})
+   }
+  }
+  const out=[],scale=canvas.width/1000
+  for(const top of lines){
+   if(top.b-top.a<180)continue
+   const [head,end]=lines.filter(l=>l.p>top.p+4&&Math.abs(l.a-top.a)<4&&Math.abs(l.b-top.b)<4)
+   if(!end||head.p-top.p>75||end.p-head.p<25)continue
+   const body=words.filter(w=>w.y>head.p&&w.y<end.p&&w.x>=top.a-2&&w.r<=top.b+2)
+   if(!body.some(w=>/[=∫√∑∏∂\x00-\x08]/u.test(w.text)))continue
+   const bars=extra.vs.filter(l=>l.p>top.a+8&&l.p<top.b-8&&l.b>head.p&&l.a<end.p)
+   const cuts=group(bars,l=>l.p,3).filter(g=>g.reduce((n,l)=>n+Math.min(l.b,end.p)-Math.max(l.a,head.p),0)>.7*(end.p-head.p)).map(g=>mid(g.map(l=>l.p)))
+   if(!cuts.length){
+    const labels=words.filter(w=>w.y>top.p&&w.y<head.p&&w.x>=top.a-2&&w.r<=top.b+2)
+    const parts=chunks({row:labels.sort((a,b)=>a.x-b.x),h:mid(labels.map(w=>w.h))},1.5)
+    for(let i=1;i<parts.length;i++){
+     const x=(parts[i-1].r+parts[i].x)/2
+     if(!body.some(w=>w.x<x&&w.r>x))cuts.push(x)
+    }
+   }
+   if(!cuts.length)continue
+   const xs=[top.a,...cuts,top.b]
+   const profiles=xs.slice(1).map((b,i)=>{
+    const x=Math.ceil(xs[i]*scale)+2,y=Math.round(head.p*scale)+2
+    const width=Math.floor(b*scale)-2-x,height=Math.round(end.p*scale)-2-y
+    if(width<4||height<4)return []
+    const data=canvas.getContext('2d').getImageData(x,y,width,height).data
+    let bands=[]
+    for(let j=0;j<height;j++){
+     let left=width,right=-1
+     for(let k=0;k<width;k++){
+      let p=(j*width+k)*4
+      if(data[p+3]>100&&data[p]+data[p+1]+data[p+2]<670){left=Math.min(left,k);right=k}
+     }
+     if(right<0)continue
+     let last=bands.at(-1)
+     if(!last||j-last.bottom>Math.max(2,scale*1.8))bands.push(last={top:j,left,right})
+     last.bottom=j;last.left=Math.min(left,last.left);last.right=Math.max(right,last.right)
+    }
+    return bands.map(a=>({x:(x+a.left)/scale,r:(x+a.right+1)/scale,y:(y+a.top)/scale,b:(y+a.bottom+1)/scale}))
+   })
+   const base=profiles.reduce((a,b)=>a.length>b.length?a:b)
+   if(!base.length)continue
+   const ys=[top.p,head.p]
+   for(let i=1;i<base.length;i++){
+    const y=(base[i-1].b+base[i].y)/2
+    if(!profiles.some(col=>col.some(a=>a.y<y&&a.b>y)))ys.push(y)
+   }
+   const seams=group(bars.filter(l=>l.b>head.p+5&&l.b<end.p-5&&bars.some(b=>Math.abs(b.p-l.p)<2&&Math.abs(b.a-l.b)<2)),l=>l.b,3).map(g=>mid(g.map(l=>l.b)))
+   if(seams.length&&seams.every(y=>!profiles.some(col=>col.some(a=>a.y<y-1&&a.b>y+1)))){
+    ys.splice(2,ys.length-2,...seams)
+   }
+   ys.push(end.p)
+   const t=fill({xs,ys,kind:'grid'},words)
+   if(!t)continue
+   for(const cell of t.cells){
+    if(!cell.r)continue
+    const bands=profiles[cell.c].filter(a=>a.y<ys[cell.r+1]&&a.b>ys[cell.r])
+    if(!bands.length)continue
+    if(!/[=∫√∑∏∂\x00-\x08]/u.test(cell.text)&&!cell.words.some(w=>/[\x00-\x08]/.test(w.text))&&cell.text.trim())continue
+    cell.formula={x:Math.min(...bands.map(a=>a.x)),r:Math.max(...bands.map(a=>a.r)),y:bands[0].y,b:bands.at(-1).b}
+   }
+   if(t.cells.some(c=>c.formula)){
+    for(const c of t.cells)c.paper={header:c.r===0,divider:c.c>0&&bars.some(l=>Math.abs(l.p-xs[c.c])<3)}
+    out.push(t)
+   }
+  }
+  return out
+ }
  function detect(canvas,words,extra,grids){
   let edges=rules(canvas)
   if(extra){
@@ -398,6 +476,10 @@ const tableGeometry=(()=>{
    tables.unshift(...grids.map(g=>fill(g,words)).filter(Boolean))
   }
   if(!words.length)return tables
+  for(const t of scientific(canvas,words,extra)){
+   tables=tables.filter(b=>!inside(t,(b.xs[0]+b.xs.at(-1))/2,(b.ys[0]+b.ys.at(-1))/2))
+   tables.unshift(t)
+  }
   const available=()=>words.filter(w=>!tables.some(t=>inside(t,(w.x+w.r)/2,w.y)))
   // Scientific three-line tables: match parallel horizontal rules.
   let hs=edges.hs.filter(l=>l.b-l.a>100&&!tables.some(t=>inside(t,(l.a+l.b)/2,l.p)))
@@ -414,7 +496,11 @@ const tableGeometry=(()=>{
   function flush(){
    if(rows.length>=3){
     let t=free(rows)
-    if(t&&(t.cols>=3||t.cells.filter(c=>/\d/.test(c.text)).length>=2))tables.push(t)
+    if(t&&(t.cols>=3||t.cells.filter(c=>/\d/.test(c.text)).length>=2)){
+     // A paragraph beside a plot or another column is not a borderless table.
+     const prose=t.cells.filter(c=>c.text.length>28&&c.text.split(/\s+/).length>=5)
+     if(!prose.some(c=>prose.filter(p=>p.c===c.c).length>=Math.ceil(t.rows*.5)))tables.push(t)
+    }
    }
    rows=[]
   }

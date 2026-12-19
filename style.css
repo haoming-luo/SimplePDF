@@ -174,6 +174,10 @@ dialog .seg button{padding:7px}#shortcuts{margin-top:6px}#shortcuts button{font-
 .txt{position:absolute;inset:0;overflow:hidden;line-height:1;user-select:text;-webkit-user-select:text;transform-origin:0 0;opacity:1}
 .txt :is(span,br){position:absolute;color:transparent;white-space:pre;transform-origin:0 0;cursor:text}
 .txt ::selection{background:#409cff55}
+#reader .visualSelection .txt ::selection{background:transparent}
+.selectionPaint{position:absolute;inset:0;pointer-events:none;overflow:hidden;mix-blend-mode:multiply}
+.selectionPaint i{position:absolute;background:#abd5ff}
+#reader.selectInk .selectionPaint i{background:#ffe679}
 #reader .sheet .txt span.outsideColumn::selection,#reader .sheet .txt br::selection,#reader .sheet .txt span.spaceOnly::selection{background:transparent;color:transparent}
 .searchMark{position:absolute;pointer-events:none;background:#ffe53b99;mix-blend-mode:multiply;border-radius:2px}
 .searchMark.current{background:#ffad32b8;box-shadow:0 0 0 1px #d9770699}

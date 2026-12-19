@@ -18,7 +18,8 @@ const tableTransfer=(()=>{
  }
  function slice(t,{top,left,bottom,right}=range(t)){
   return t.map.slice(top,bottom).map((row,i)=>row.slice(left,right).map((cell,j)=>
-   cell.r===top+i&&cell.c===left+j?{rs:cell.rs,cs:cell.cs,text:cell.text}:null))
+   cell.r===top+i&&cell.c===left+j?{rs:cell.rs,cs:cell.cs,text:cell.image?'[公式]':cell.text,
+    ...(cell.paper?{paper:cell.paper}:{}),...(cell.image?{image:cell.image,imageWidth:cell.imageWidth}:{})}:null))
  }
  function sameHeader(a,b){
   let key=r=>r.map(c=>c?.text.replace(/\s/g,'')||'').join('\t')
@@ -86,11 +87,15 @@ const tableTransfer=(()=>{
   let html='<table border="1" cellspacing="0" cellpadding="4" width="100%" style="border-collapse:collapse;width:100%;table-layout:fixed"><colgroup>'
   for(let i=0;i<widths.length;i++)html+='<col style="width:'+pct(i,1).toFixed(2)+'%">'
   html+='</colgroup><tbody>'
+  if(rows[0]?.[0]?.paper)html=html.replace('border="1"','border="0"')
   for(const row of rows){
    html+='<tr>'
    row.forEach((c,i)=>{
     if(!c)return
-    html+='<td'+(c.rs>1?' rowspan="'+c.rs+'"':'')+(c.cs>1?' colspan="'+c.cs+'"':'')+' style="width:'+pct(i,c.cs).toFixed(2)+'%;border:0.5pt solid #777777;padding:3pt 5pt;vertical-align:middle;font-size:10.5pt">'+(esc(c.text).replace(/\n/g,'<br>')||'')+'</td>'
+    const content=c.image?'<img src="'+esc(c.image)+'" width="'+Number(c.imageWidth)+'" alt="公式" style="max-width:100%;height:auto">':esc(c.text).replace(/\n/g,'<br>')
+    const rule='0.6pt solid #333;'
+    const border=c.paper?'text-align:center;border:none;'+(row===rows[0]?'border-top:'+rule:'')+(row===rows.at(-1)||c.paper.header?'border-bottom:'+rule:'')+(i&&c.paper.divider?'border-left:'+rule:''):'border:0.5pt solid #777777;'
+    html+='<td'+(c.rs>1?' rowspan="'+c.rs+'"':'')+(c.cs>1?' colspan="'+c.cs+'"':'')+' style="width:'+pct(i,c.cs).toFixed(2)+'%;'+border+'padding:3pt 5pt;vertical-align:middle;font-size:10.5pt">'+content+'</td>'
    })
    html+='</tr>'
   }

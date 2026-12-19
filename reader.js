@@ -355,8 +355,15 @@ async function paintPage(el,small){
  txt.style.setProperty('--total-scale-factor',scale)
  el.insertBefore(txt,c.nextSibling)
  try{
- let layer=new pdfjs.TextLayer({textContentSource:pg.streamTextContent(),container:txt,viewport:v2})
- await layer.render();await links(el,pg,v2)
+ const items=[]
+ const source=pg.streamTextContent().pipeThrough(new TransformStream({transform(chunk,out){
+  for(const item of chunk.items)if(item.str)items.push(item)
+  out.enqueue(chunk)
+ }}))
+ let layer=new pdfjs.TextLayer({textContentSource:source,container:txt,viewport:v2})
+ await layer.render()
+ if(!rotation)indexTextRuns(txt,layer.textDivs,items,pg,v2)
+ await links(el,pg,v2)
  if(el.visible&&txt.childElementCount)liveTables.prepare(txt,pg,v2)
  }catch(e){txt.dataset.error=String(e);console.warn(e)}
  }

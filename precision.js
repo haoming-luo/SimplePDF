@@ -1,11 +1,14 @@
 // Resolve the nearest glyph, never the surrounding whole-page container.
 function textPoint(sheet,x,y,cell){
+ const box=sheet.getBoundingClientRect()
  const candidates=[]
  for(let span of sheet.querySelectorAll('.txt span')){
  let node=span.firstChild
  if(cell&&!cell.has(node))continue
- if(node?.nodeType!==3||!node.length)continue
+ if(node?.nodeType!==3||!node.data.trim())continue
  let r=span.getBoundingClientRect()
+ const run=span.pdfRun
+ if(run)r=new DOMRect(box.left+run.x,r.top,run.width,r.height)
  if(!r.width||!r.height)continue
  let dx=Math.max(0,r.left-x,x-r.right),dy=Math.max(0,r.top-y,y-r.bottom)
  candidates.push({node,r,dx,dy})
@@ -17,19 +20,24 @@ function textPoint(sheet,x,y,cell){
  let cost=dx+Math.abs(y-r.top-r.height/2)*.25
  if(cost<best){best=cost;match=node}
  }
- let range=document.createRange(),offset=0
+ let range=document.createRange(),offset=0,position
+ const run=match.parentNode.pdfRun
+ const bounds=match.parentNode.getBoundingClientRect()
  best=Infinity
  for(let j=0;j<match.length;){
  let k=j+(match.data.codePointAt(j)>65535?2:1)
  range.setStart(match,j);range.setEnd(match,k)
  let b=range.getBoundingClientRect()
  for(let [i,edge] of [[j,b.left],[k,b.right]]){
+ if(run){
+  edge=box.left+run.x+(edge-bounds.left)*run.width/bounds.width
+ }
  let distance=Math.hypot(edge-x,b.top+b.height/2-y)
- if(distance<best){best=distance;offset=i}
+ if(distance<best){best=distance;offset=i;position=edge-box.left}
  }
  j=k
  }
- return {node:match,offset,distance:best}
+ return {node:match,offset,distance:best,position}
 }
 // Keep the native selection for keyboard/copy support. Mask only runs
 // separated from both endpoints by a stable column boundary.
@@ -49,7 +57,8 @@ function columnLayout(sheet){
  let r=span.getBoundingClientRect()
  if(!span.textContent.trim()){span.classList.add('spaceOnly');continue}
  if(!r.width||!r.height)continue
- runs.push({span,x:r.left-box.left,end:r.right-box.left,y:r.top+r.height/2-box.top,h:r.height})
+ const p=span.pdfRun
+ runs.push({span,x:p?p.x:r.left-box.left,end:p?p.x+p.width:r.right-box.left,y:r.top+r.height/2-box.top,h:r.height})
  }
  runs.sort((a,b)=>a.y-b.y)
  return {runs,box}
@@ -96,8 +105,9 @@ function selectColumn(d,end,sheet){
  for(let rule of layout.rules)if(rule.top<=top&&rule.bottom>=bottom)boundary(rule.x)
  // A wide, uninterrupted gutter also works on borderless tables.
  let sorted=lines.slice().sort((u,v)=>u.x-v.x),edge=sorted[0].end
+ const gutter=sheet.querySelector('.txt')?.hasMath ? .85 : 1.45
  for(let run of sorted.slice(1)){
- if(run.x-edge>1.45*h){
+ if(run.x-edge>gutter*h){
  let mid=(run.x+edge)/2
  let before=lines.filter(r=>r.end<mid),after=lines.filter(r=>r.x>mid)
  if(before.some(u=>after.some(v=>Math.abs(u.y-v.y)<.8*h)))boundary(mid)
@@ -142,6 +152,7 @@ function extendText(e){
   }
  }else selectColumn(d,end,sheet)
  getSelection().setBaseAndExtent(d.start.node,d.start.offset,end.node,end.offset)
+ paintSelection(d,end)
 }
 reader.addEventListener('pointermove',extendText)
 reader.addEventListener('pointerup',e=>{
