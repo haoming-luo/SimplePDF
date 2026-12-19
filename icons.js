@@ -82,8 +82,8 @@ function checkpoint(label){
  historyStack.push(snapshot(label));if(historyStack.length>100)historyStack.shift();future=[]
 }
 function historyLabels(){
- btn('undo').title='撤销'+(historyStack.at(-1)?.label||'')+'  ⌘ Z'
- btn('redo').title='重做'+(future.at(-1)?.label||'')+'  ⇧ ⌘ Z'
+ btn('undo').title='撤销'+(historyStack.at(-1)?.label||'')+(apple?'（⌘Z）':'（Ctrl+Z）')
+ btn('redo').title='重做'+(future.at(-1)?.label||'')+(apple?'（⇧⌘Z）':'（Ctrl+Shift+Z）')
 }
 function commit(next,index=at,files=docs,keep,label){
  checkpoint(label||(files!==docs?'插入文件':next.length>pages.length?'复制页面':next.length<pages.length?'移除页面':next.some((p,i)=>p.id!==pages[i].id)?'页面排序':'旋转页面'))

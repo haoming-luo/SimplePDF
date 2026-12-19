@@ -204,7 +204,11 @@ window.addEventListener('keydown',e=>{
  setTool('');deselect();$('context').hidden=$('palette').hidden=true;return
  }
  const shortcut=apple?e.metaKey&&!e.ctrlKey:e.ctrlKey&&!e.metaKey
- if((e.ctrlKey||e.metaKey)&&(e.altKey||e.ctrlKey&&e.metaKey))return
+ if(e.altKey||((e.ctrlKey||e.metaKey)&&!shortcut))return
+ if(e.target.isContentEditable)return
+ if(shortcut&&pages.length&&e.key.toLowerCase()==='g'){
+  e.preventDefault();action(e.shiftKey?'findPrev':'findNext');return
+ }
  if(shortcut&&e.shiftKey&&e.key.toLowerCase()==='s'){
  e.preventDefault();if(!e.repeat&&pages.length)action('saveAs');return
  }
@@ -216,6 +220,10 @@ window.addEventListener('keydown',e=>{
  let key=e.key.toLowerCase()
  if(e.metaKey||e.ctrlKey){
  let k={o:'open',s:'split',f:'find',z:e.shiftKey?'redo':'undo',a:'all','=':'in','+':'in','-':'out',0:'fit'}[key]
+ if(!apple&&key==='y')k='redo'
+ if(window.yefloUpdate&&pages.length&&['1','2','3'].includes(key)){
+  e.preventDefault();macAction(['read','grid','side'][Number(key)-1]);return
+ }
  if(k&&(pages.length||k==='open')){e.preventDefault();action(k)}return
  }
  if(!pages.length)return

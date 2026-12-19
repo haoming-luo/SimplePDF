@@ -44,6 +44,17 @@ function indexTextRuns(txt,divs,items,pg,v){
   span.pdfRun={x,y,width,h,math,text}
   if(math)txt.hasMath=true
  }
+ // Match the browser hit area to the PDF advance even when a fallback
+ // font or justification makes the transparent text wider than the ink.
+ // Batch reads before writes so a page requires only one layout pass.
+ const fixes=[]
+ for(const span of divs){
+  const r=span.pdfRun
+  if(!r||r.math||!r.text.trim()||span.dir==='rtl')continue
+  const w=span.getBoundingClientRect().width
+  if(w>0&&Math.abs(w-r.width)>.2)fixes.push([span,r.width/w])
+ }
+ for(const [span,factor] of fixes)span.style.scale=factor+' 1'
  // Attach floating accents to the math base below them, never to an
  // overlapping line of prose. Keep actual glyph bounds for the crop.
  if(txt.hasMath){
@@ -79,15 +90,12 @@ function visualSelection(d,end){
  }
  const left=start.position??first.x,right=stop.position??last.x+last.width
  const runs=[]
- const sameSide=first.x+first.width<=rect.width*.5&&last.x+last.width<=rect.width*.5?1:
-  first.x>=rect.width*.5&&last.x>=rect.width*.5?-1:0
- const twoColumns=sameSide&&d.layout?.runs.filter(r=>Math.abs(r.y-first.y)<h*10&&r.x>=rect.width*.5&&r.x<rect.width*.56&&r.end-r.x>rect.width*.22).length>=3&&
-  d.layout.runs.filter(r=>Math.abs(r.y-first.y)<h*10&&r.end<=rect.width*.5&&r.end>rect.width*.44&&r.end-r.x>rect.width*.22).length>=3
+ const lane=d.layout&&first!==last?selectionLane(d.layout,first,last,h):null
  const spans=d.spans??=Array.from(txt.querySelectorAll('span'))
  for(const span of spans){
   const r=span.pdfRun
-  if(twoColumns&&r&&(sameSide===1?r.x>=rect.width*.5:r.x+r.width<=rect.width*.5))continue
   if(!r||!r.text.trim()||span.classList.contains('outsideColumn'))continue
+  if(lane&&(r.x>=lane.right||r.x+r.width<=lane.left))continue
   const y=r.baseline??r.y
   if(y<first.y-h*.51||y>last.y+h*.51)continue
   if(Math.abs(y-first.y)<h*.51&&r.x+r.width<=left+.1||Math.abs(y-last.y)<h*.51&&r.x>=right-.1)continue
@@ -173,6 +181,25 @@ function paintSelection(d,end){
 document.addEventListener('selectionchange',()=>{
  const s=getSelection()
  if(visual&&(s.isCollapsed||visual.anchor!==s.anchorNode||visual.focus!==s.focusNode||visual.a!==s.anchorOffset||visual.b!==s.focusOffset))clearVisual()
+ // WebKit can finalize a native word selection after pointerup. Repaint
+ // using PDF coordinates without changing the selection or firing it again.
+ if(visual||s.isCollapsed||!s.rangeCount||textDrag)return
+ if(s.anchorNode!==s.focusNode){
+  const a=s.anchorNode,b=s.focusNode
+  const sheet=a.parentElement?.closest('.sheet')
+  if(!sheet||!reader.contains(sheet)||!sheet.contains(b)||!a.parentElement.pdfRun||!b.parentElement.pdfRun)return
+  const d={sheet,start:pdfCaret(sheet,a,s.anchorOffset)}
+  const end=pdfCaret(sheet,b,s.focusOffset)
+  selectColumn(d,end,sheet)
+  paintSelection(d,end)
+  return
+ }
+ const node=s.anchorNode,span=node?.parentElement
+ if(node?.nodeType!==3||!span?.pdfRun||span.pdfRun.math||!reader.contains(span))return
+ const range=s.getRangeAt(0),i=range.startOffset,j=range.endOffset
+ if(!node.data.slice(i,j).trim())return
+ const sheet=span.closest('.sheet')
+ if(sheet)paintWord(sheet,node,i,j)
 })
 function selectedLines(){
  if(visual&&visual.el.isConnected&&!getSelection().isCollapsed)return visual.lines

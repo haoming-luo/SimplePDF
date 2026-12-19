@@ -163,7 +163,7 @@ final class App: NSObject, NSToolbarDelegate, NSToolbarItemValidation, NSApplica
    for (i,symbol) in ["minus.magnifyingglass","1.magnifyingglass","plus.magnifyingglass"].enumerated(){
     let title=["缩小","实际大小","放大"][i]
     zoomButtons.setImage(NSImage(systemSymbolName:symbol,accessibilityDescription:title),forSegment:i)
-    zoomButtons.setToolTip(title,forSegment:i);zoomButtons.setWidth(34,forSegment:i)
+    zoomButtons.setToolTip(title+["（⌘−）","","（⌘+）"][i],forSegment:i);zoomButtons.setWidth(34,forSegment:i)
    }
    zoomButtons.target=self;zoomButtons.action=#selector(zoomClick)
    item.view=zoomButtons;item.label="缩放"
@@ -619,6 +619,24 @@ final class App: NSObject, NSToolbarDelegate, NSToolbarItemValidation, NSApplica
      _=try await view.callAsyncJavaScript("let d=await PDFLib.PDFDocument.create();d.addPage().drawText('test test');await addFiles([new File([await d.save()],'QA.pdf')])",arguments:[:],in:nil,contentWorld:.page)
      try await Task.sleep(nanoseconds:400000000)
      let initial=self.win.frame
+     self.win.makeKeyAndOrderFront(nil)
+     self.win.makeFirstResponder(view)
+     try await Task.sleep(nanoseconds:300000000)
+     for entering in [true,false] {
+      let event=NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:[.command,.control],timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:self.win.windowNumber,context:nil,characters:"f",charactersIgnoringModifiers:"f",isARepeat:false,keyCode:3)!
+      print("menu",NSApp.mainMenu!.performKeyEquivalent(with:event),self.win.isKeyWindow)
+      try await Task.sleep(nanoseconds:1400000000)
+      print("full screen",self.win.styleMask.contains(.fullScreen))
+      guard self.win.styleMask.contains(.fullScreen)==entering else{exit(17)}
+     }
+     for key in ["f","r"] {
+      let event=NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:[.control,.function],timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:self.win.windowNumber,context:nil,characters:key,charactersIgnoringModifiers:key,isARepeat:false,keyCode:key=="f" ? 3:15)!
+      NSApp.sendEvent(event)
+      try await Task.sleep(nanoseconds:600000000)
+      print(key,self.win.frame)
+      guard self.win.frame == (key=="f" ? self.win.screen!.visibleFrame:initial) else{exit(16)}
+     }
+     guard NSApp.windowsMenu != nil,NSApp.mainMenu!.items.flatMap({$0.submenu?.items ?? []}).contains(where:{($0.representedObject as? String)=="toggleFullScreen:" && $0.keyEquivalentModifierMask == [.control,.command]}) else {exit(15)}
      @MainActor func doubleClickTitle(_ edge:Bool=false) async throws {
       let y=self.win.frame.height-(edge ? 2:16)
       let point=NSPoint(x:edge ? 510:150,y:y)
@@ -696,18 +714,21 @@ final class App: NSObject, NSToolbarDelegate, NSToolbarItemValidation, NSApplica
   for (name,items) in [
    ("Yeflo",[("关于 Yeflo","orderFrontStandardAboutPanel:",""),("检查更新…","checkUpdate",""),("隐藏 Yeflo","hide:","h"),("退出 Yeflo","terminate:","q")]),
    ("文件",[("打开或追加 PDF…","open","o"),("合并文件…","join",""),("另存为…","saveAs","s"),("导出…","split","s"),("打印…","print","p"),("关闭全部 PDF","home",""),("关闭当前标签","closeTab","w")]),
-   ("编辑",[("撤销","undo","z"),("重做","redo","z"),("剪切","cut:","x"),("复制","copy:","c"),("粘贴","paste:","v"),("全选","all","a"),("查找","find","f")]),
-   ("显示",[("阅读","read","1"),("整理页面","grid","2"),("显示或隐藏缩略图","side","3"),("放大","in","="),("缩小","out","-"),("适合页面","fit","0"),("专注阅读","focus","")]),
+   ("编辑",[("撤销","undo","z"),("重做","redo","z"),("剪切","cut:","x"),("复制","copy:","c"),("粘贴","paste:","v"),("全选","all","a"),("查找","find","f"),("查找下一个","findNext","g"),("查找上一个","findPrev","g")]),
+   ("显示",[("阅读","read","1"),("整理页面","grid","2"),("显示或隐藏缩略图","side","3"),("放大","in","="),("缩小","out","-"),("适合页面","fit","0"),("专注阅读","focus",""),("进入全屏幕","toggleFullScreen:","f")]),
    ("标记",[("文字","text","t"),("图片","image","i"),("签名","sign",""),("画笔","pen","p"),("高亮","highlight","h")]),
-   ("窗口",[("最小化","performMiniaturize:","m"),("缩放","performZoom:","")]),("帮助",[("Yeflo 使用帮助","help","")])] {
+   ("窗口",[("最小化","performMiniaturize:","m"),("铺满","fillWindow",""),("恢复之前的大小","restoreWindow","")]),("帮助",[("Yeflo 使用帮助","help","")])] {
    let sub=NSMenu(title:name)
    menu.addItem(withTitle:name,action:nil,keyEquivalent:"").submenu=sub
    for (title,key,shortcut) in items {
-    let custom = !key.hasSuffix(":") || key=="copy:"
+    let custom = !key.hasSuffix(":") || key=="copy:" || key=="toggleFullScreen:"
     let entry=sub.addItem(withTitle:title,action:custom ? #selector(command(_:)):Selector(key),keyEquivalent:shortcut)
-    if (name=="标记" && !shortcut.isEmpty) || key=="saveAs" || key=="redo"{entry.keyEquivalentModifierMask=[.command,.shift]}
+    if (name=="标记" && !shortcut.isEmpty) || key=="saveAs" || key=="redo" || key=="findPrev"{entry.keyEquivalentModifierMask=[.command,.shift]}
+    if key=="toggleFullScreen:" {entry.keyEquivalentModifierMask=[.command,.control]}
+    if key=="fillWindow" || key=="restoreWindow" {entry.toolTip=key=="fillWindow" ? "Fn ⌃ F":"Fn ⌃ R"}
     if custom {entry.target=self;entry.representedObject=key}
    }
+   if name=="窗口" {NSApp.windowsMenu=sub}
   }
   let config=WKWebViewConfiguration()
   for channel in ["closeWindow","recent","disk","state","open","toolbar","recognize","tableCopy","thumbnail","checkUpdate"]{config.userContentController.addScriptMessageHandler(self,contentWorld:.page,name:channel)}
@@ -727,6 +748,12 @@ final class App: NSObject, NSToolbarDelegate, NSToolbarItemValidation, NSApplica
   web.autoresizingMask=[.width,.height]
   win.contentView=web
   NSEvent.addLocalMonitorForEvents(matching:.keyDown){[weak self] event in
+   if let self,self.win.isKeyWindow,self.win.attachedSheet==nil,
+      event.modifierFlags.intersection([.command,.option,.shift,.control,.function]) == [.control,.function],
+      let k=event.charactersIgnoringModifiers?.lowercased(),["f","r"].contains(k){
+    if !event.isARepeat {self.resizeWindow(fill:k=="f")}
+    return nil
+   }
    guard let self,self.win.isKeyWindow,self.win.attachedSheet==nil,
          event.modifierFlags.intersection(.deviceIndependentFlagsMask)==[.command],
          event.charactersIgnoringModifiers?.lowercased()=="w" else{return event}
@@ -765,8 +792,15 @@ final class App: NSObject, NSToolbarDelegate, NSToolbarItemValidation, NSApplica
   if checking || testing{DispatchQueue.main.asyncAfter(deadline:.now()+25){exit(4)}}
  }
  var verticalRestore:(screen:NSScreen,frame:NSRect)?
+ func resizeWindow(fill:Bool){
+  guard !win.styleMask.contains(.fullScreen),win.attachedSheet==nil,win.isZoomed != fill else{return}
+  win.performZoom(nil)
+ }
  var checkingUpdate=false
  @objc func validateMenuItem(_ item:NSMenuItem)->Bool{
+  if let key=item.representedObject as? String,["fillWindow","restoreWindow"].contains(key){
+   return win != nil && win.isVisible && !win.styleMask.contains(.fullScreen) && win.isZoomed != (key=="fillWindow")
+  }
   return (item.representedObject as? String) != "checkUpdate" || !checkingUpdate
  }
  func checkUpdate(_ done:@escaping ()->Void = {}){
@@ -805,6 +839,8 @@ final class App: NSObject, NSToolbarDelegate, NSToolbarItemValidation, NSApplica
  @objc func command(_ sender:NSMenuItem){
   guard let k=sender.representedObject as? String else{return}
   if k=="checkUpdate"{checkUpdate();return}
+  if k=="toggleFullScreen:"{win.toggleFullScreen(sender);return}
+  if k=="fillWindow" || k=="restoreWindow"{resizeWindow(fill:k=="fillWindow");return}
   if k=="copy:" {
    if win.firstResponder is NSTextView {NSApp.sendAction(#selector(NSText.copy(_:)),to:nil,from:sender);return}
    web.evaluateJavaScript("!!(liveTables.selection()&&!document.querySelector('dialog[open]')&&!document.activeElement.closest('input,textarea,[contenteditable]')&&liveTables.copy())"){value,_ in
@@ -927,6 +963,11 @@ final class App: NSObject, NSToolbarDelegate, NSToolbarItemValidation, NSApplica
   return true
  }
  func windowDidResignKey(_ notification:Notification){fileLabel.hideTip()}
+ func windowDidEnterFullScreen(_ notification:Notification){updateFullScreenTitle(true)}
+ func windowDidExitFullScreen(_ notification:Notification){updateFullScreenTitle(false)}
+ func updateFullScreenTitle(_ full:Bool){
+  NSApp.mainMenu?.items.flatMap{$0.submenu?.items ?? []}.first{($0.representedObject as? String)=="toggleFullScreen:"}?.title=full ? "退出全屏幕":"进入全屏幕"
+ }
  func windowWillClose(_ notification:Notification){
   closing=false;dirty=false
   web.evaluateJavaScript("if(pages.length){markDirty(false);actions.home()}")

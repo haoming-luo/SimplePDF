@@ -13,7 +13,7 @@ actions.print=async()=>{
 function macAction(k){
  if(k!=='sign')dismissSign()
  let el=document.activeElement
- if(['undo','redo','all'].includes(k)&&el.matches('textarea,input')){
+ if(['undo','redo','all'].includes(k)&&(el.matches('textarea,input')||el.isContentEditable)){
  document.execCommand(k==='all'?'selectAll':k);return
  }
  if(k==='open'&&$('combine').open)return actions.open()
@@ -44,5 +44,12 @@ if(native){
  send()
 }
 if(!native)window.onbeforeunload=e=>{if(changed){e.preventDefault();e.returnValue=''}}
-if(!navigator.platform.includes('Mac'))document.querySelector('kbd').textContent='Ctrl O'
+actions.findNext=()=>$('search').hidden?actions.find():seek(1)
+actions.findPrev=()=>$('search').hidden?actions.find():seek(-1)
+if(!apple)document.querySelector('kbd').textContent='Ctrl+O'
+for(const [key,label,code] of [['find','查找','F'],['split','导出','S'],['in','放大','+'],['out','缩小','−'],['fit','适合页面','0'],['side','切换侧栏','3'],['read','阅读','1'],['grid','整理','2']]){
+ if(!native&&!window.yefloUpdate&&['side','read','grid'].includes(key))continue
+ for(const button of all('button[data-do="'+key+'"]'))button.title=label+'（'+(apple?'⌘':'Ctrl+')+code+'）'
+}
+historyLabels()
 

@@ -36,6 +36,13 @@ app.whenReady().then(()=>{
  return files.map(f=>({name:path.basename(f),folder:path.basename(path.dirname(f))}))
  })
  Menu.setApplicationMenu(null)
+ win.webContents.on('before-input-event',(event,key)=>{
+  if(key.type!=='keyDown'||key.control||key.alt||key.meta||key.shift)return
+  if(key.key==='F11'||(key.key==='Escape'&&win.isFullScreen())){
+   event.preventDefault()
+   if(!key.isAutoRepeat)win.setFullScreen(!win.isFullScreen())
+  }
+ })
  win.webContents.setWindowOpenHandler(()=>({action:'deny'}))
  win.webContents.on('will-navigate',e=>e.preventDefault())
  win.webContents.on('will-prevent-unload',e=>{
